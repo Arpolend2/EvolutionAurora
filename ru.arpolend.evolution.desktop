@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Эволюция
+Icon=ru.arpolend.evolution
+Exec=/usr/bin/ru.arpolend.evolution
+X-Nemo-Application-Type=silica-qt5
+
+[X-Aurora-Application]
+Orientation=All
+IconMode=Crop
+
+[X-Application]
+OrganizationName=ru.arpolend
+ApplicationName=evolution

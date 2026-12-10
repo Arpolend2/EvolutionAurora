@@ -1,0 +1,6 @@
+.apptool/
+.apptool.config
+RPMS/
+build/
+__pycache__/
+*.py[cod]

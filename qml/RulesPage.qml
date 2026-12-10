@@ -1,11 +1,13 @@
 import QtQuick 2.6
 import Sailfish.Silica 1.0
+import "English.js" as English
 
 Page {
     id: rulesPage
     objectName: "rulesPage"
     allowedOrientations: Orientation.All
     readonly property bool landscape: width > height
+    property bool english: Qt.locale().name.toLowerCase().indexOf("en") === 0
     readonly property real artWidth: Math.min(content.width * (landscape ? 0.22 : 0.3), Theme.dp(190))
 
     property var entries: [
@@ -106,7 +108,7 @@ Page {
             width: Math.min(parent.width, Theme.dp(1000))
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: Theme.paddingMedium
-            PageHeader { title: "Правила" }
+            PageHeader { title: rulesPage.english ? "Rules" : "Правила" }
             Repeater {
                 model: rulesPage.entries
                 Column {
@@ -119,8 +121,9 @@ Page {
                     readonly property bool active: onScreen && rulesPage.status === PageStatus.Active
                     readonly property bool hasArt: !!(modelData.trait || modelData.anim || modelData.image)
                     SectionHeader {
+                        objectName: "rulesHeader" + index
                         visible: !!modelData.header
-                        text: modelData.header || ""
+                        text: rulesPage.english ? (English.rules[index].header || "") : (modelData.header || "")
                     }
                     Item {
                         x: Theme.horizontalPageMargin
@@ -145,6 +148,7 @@ Page {
                                 clip: !!(modelData.secondary || modelData.variant)
                                 rotation: modelData.secondary ? 180 : 0
                                 HandCard {
+                                    lightTheme: Theme.colorScheme !== Theme.LightOnDark
                                     y: modelData.secondary ? -art.propertyDivider : 0
                                     width: parent.width
                                     height: art.cardHeight
@@ -155,17 +159,16 @@ Page {
                                 }
                             }
                             TraitAnimation {
+                                lightTheme: Theme.colorScheme !== Theme.LightOnDark
                                 anchors.fill: parent
                                 visible: !!modelData.anim
                                 name: modelData.anim || ""
                                 playing: entry.active
                             }
-                            Image {
+                            CreatureArt {
                                 anchors.fill: parent
                                 visible: !!modelData.image
-                                source: modelData.image ? Qt.resolvedUrl("../assets/art/" + modelData.image + ".png") : ""
-                                fillMode: Image.PreserveAspectFit
-                                smooth: true
+                                lightTheme: Theme.colorScheme !== Theme.LightOnDark
                             }
                         }
                         Column {
@@ -174,16 +177,18 @@ Page {
                             width: parent.width - x
                             spacing: Theme.paddingSmall
                             Label {
+                                objectName: "rulesTitle" + index
                                 width: parent.width
                                 visible: !!modelData.title
-                                text: modelData.title || ""
+                                text: rulesPage.english ? (English.rules[index].title || "") : (modelData.title || "")
                                 color: palette.highlightColor
                                 font.pixelSize: Theme.fontSizeMedium
                                 wrapMode: Text.Wrap
                             }
                             Label {
+                                objectName: "rulesText" + index
                                 width: parent.width
-                                text: modelData.text || ""
+                                text: rulesPage.english ? (English.rules[index].text || "") : (modelData.text || "")
                                 font.pixelSize: Theme.fontSizeSmall
                                 wrapMode: Text.Wrap
                             }

@@ -3,6 +3,7 @@ import QtQuick 2.6
 Item {
     id: root
     property var animal
+    property bool lightTheme: false
     property var stackTraits: {
         var result = []
         if (animal && animal.traits) {
@@ -45,6 +46,7 @@ Item {
     Repeater {
         model: root.stackTraits
         delegate: HandCard {
+            lightTheme: root.lightTheme
             objectName: "playedTrait" + index
             property bool sleepingCard: root.animal && root.animal.sleeping === true &&
                                         modelData.trait === "Спячка" && modelData.propertyIndex === 0
@@ -108,10 +110,10 @@ Item {
         width: root.width
         height: root.cardHeight
         radius: width * 0.05
-        color: "#001b0c"
+        color: root.lightTheme ? "#e4ffe9" : "#001b0c"
         clip: true
 
-        CreatureArt { anchors.fill: parent }
+        CreatureArt { anchors.fill: parent; lightTheme: root.lightTheme }
     }
 
     Row {

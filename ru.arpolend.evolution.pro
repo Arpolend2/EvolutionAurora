@@ -32,6 +32,8 @@ OTHER_FILES += \
     qml/AnimalCard.qml \
     qml/HandCard.qml \
     qml/TraitAnimation.qml \
+    qml/LightArtwork.qml \
+    qml/English.js \
     qml/RulesPage.qml \
     rpm/ru.arpolend.evolution.spec \
     ru.arpolend.evolution.desktop \

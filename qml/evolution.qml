@@ -1,15 +1,22 @@
 import QtQuick 2.6
 import Sailfish.Silica 1.0
+import "English.js" as English
 
 ApplicationWindow {
     id: app
     allowedOrientations: Orientation.All
     _defaultPageOrientations: Orientation.All
+    readonly property bool lightTheme: Theme.colorScheme !== Theme.LightOnDark
+    property bool english: Qt.locale().name.toLowerCase().indexOf("en") === 0
+    function tr(ru, en) { return english ? en : ru }
+    function message(value) { return english ? English.message(value) : value }
+    function playerName(value) { return english ? English.player(value) : value }
+    function traitName(value) { return english ? English.trait(value) : value }
     // The game uses its own green accent instead of the system ambience colour.
-    palette.highlightColor: "#8fdc9c"
-    palette.secondaryHighlightColor: "#62a872"
-    palette.highlightBackgroundColor: "#3f9d55"
-    palette.highlightDimmerColor: "#0b2e16"
+    palette.highlightColor: lightTheme ? "#175a2a" : "#8fdc9c"
+    palette.secondaryHighlightColor: lightTheme ? "#337a43" : "#62a872"
+    palette.highlightBackgroundColor: lightTheme ? "#9bddaa" : "#3f9d55"
+    palette.highlightDimmerColor: lightTheme ? "#d9f4de" : "#0b2e16"
     property int setupPlayers: 2
     property int setupBots: 0
     property int selectedCardIndex: -1
@@ -66,8 +73,8 @@ ApplicationWindow {
                     objectName: "coverTitle"
                     visible: !gameCover.player
                     width: parent.width
-                    text: "Эволюция"
-                    color: "white"
+                    text: app.tr("Эволюция", "Evolution")
+                    color: Theme.primaryColor
                     font.bold: true
                     font.pixelSize: Theme.fontSizeExtraSmall
                     elide: Text.ElideRight
@@ -84,8 +91,8 @@ ApplicationWindow {
                         Text {
                             visible: !gameCover.player || gameCover.player.animals.length === 0
                             width: parent.width
-                            text: gameCover.player ? "Нет животных" : "Нет активной партии"
-                            color: "white"
+                            text: gameCover.player ? app.tr("Нет животных", "No animals") : app.tr("Нет активной партии", "No active game")
+                            color: Theme.primaryColor
                             font.pixelSize: Theme.fontSizeExtraSmall
                             wrapMode: Text.Wrap
                         }
@@ -95,6 +102,7 @@ ApplicationWindow {
                                 width: coverAnimals.width
                                 spacing: Theme.paddingSmall
                                 CreatureArt {
+                                    lightTheme: app.lightTheme
                                     width: Math.min(coverAnimals.width * 0.22, Theme.dp(42))
                                     height: width * 1.5
                                 }
@@ -105,11 +113,11 @@ ApplicationWindow {
                                     text: {
                                         var names = []
                                         for (var i = 0; i < traits.length; ++i)
-                                            names.push(traits[i].propertyIndex === 1
-                                                       ? traits[i].secondaryTrait : traits[i].trait)
+                                            names.push(app.traitName(traits[i].propertyIndex === 1
+                                                       ? traits[i].secondaryTrait : traits[i].trait))
                                         return names.join(", ")
                                     }
-                                    color: "white"
+                                    color: Theme.primaryColor
                                     font.pixelSize: Math.max(9, Theme.fontSizeExtraSmall * 0.8)
                                     wrapMode: Text.Wrap
                                 }
@@ -150,6 +158,7 @@ ApplicationWindow {
                 Repeater {
                     model: menuArtwork.images
                     TraitAnimation {
+                        lightTheme: app.lightTheme
                         objectName: "menuArtwork" + index
                         property real progress: 0
                         name: modelData
@@ -180,24 +189,25 @@ ApplicationWindow {
                     width: Math.min(parent.width, Theme.dp(620))
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: setup.gap
-                    PageHeader { title: "Эволюция" }
+                    PageHeader { objectName: "setupTitle"; title: app.tr("Эволюция", "Evolution") }
                     Label {
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
-                        text: "Локальная партия: передавайте устройство между игроками или добавьте ботов."
+                        text: app.tr("Локальная партия: передавайте устройство между игроками или добавьте ботов.", "Play locally: pass the device between players or add bots.")
                         wrapMode: Text.Wrap
                         color: Theme.secondaryColor
                     }
                     Label {
                         width: parent.width
                         visible: game.persistenceError.length > 0
-                        text: game.persistenceError
-                        color: "#ff9d8b"
+                        text: app.message(game.persistenceError)
+                        color: app.lightTheme ? "#9b271c" : "#ff9d8b"
                         wrapMode: Text.Wrap
                     }
                     ComboBox {
+                        objectName: "setupPlayerCount"
                         width: parent.width
-                        label: "Игроков"
+                        label: app.tr("Игроков", "Players")
                         currentIndex: app.setupPlayers - 2
                         onCurrentIndexChanged: {
                             app.setupPlayers = currentIndex + 2
@@ -205,28 +215,28 @@ ApplicationWindow {
                                 app.setupBots = app.setupPlayers - 1
                         }
                         menu: ContextMenu {
-                            MenuItem { text: "2 игрока" }
-                            MenuItem { text: "3 игрока" }
-                            MenuItem { text: "4 игрока" }
+                            MenuItem { text: app.tr("2 игрока", "2 players") }
+                            MenuItem { text: app.tr("3 игрока", "3 players") }
+                            MenuItem { text: app.tr("4 игрока", "4 players") }
                         }
                     }
                     ComboBox {
                         width: parent.width
-                        label: "Ботов"
+                        label: app.tr("Ботов", "Bots")
                         currentIndex: app.setupBots
                         onCurrentIndexChanged: app.setupBots = currentIndex
                         menu: ContextMenu {
-                            MenuItem { text: "Без ботов" }
-                            MenuItem { text: "1 бот" }
-                            MenuItem { text: "2 бота"; enabled: app.setupPlayers > 2 }
-                            MenuItem { text: "3 бота"; enabled: app.setupPlayers > 3 }
+                            MenuItem { text: app.tr("Без ботов", "No bots") }
+                            MenuItem { text: app.tr("1 бот", "1 bot") }
+                            MenuItem { text: app.tr("2 бота", "2 bots"); enabled: app.setupPlayers > 2 }
+                            MenuItem { text: app.tr("3 бота", "3 bots"); enabled: app.setupPlayers > 3 }
                         }
                     }
                     Button {
                         objectName: "resumeGame"
                         anchors.horizontalCenter: parent.horizontalCenter
                         visible: game.started
-                        text: "Продолжить игру"
+                        text: app.tr("Продолжить игру", "Continue game")
                         onClicked: {
                             if (!pageStack.nextPage(setup))
                                 pageStack.pushAttached(mainPage)
@@ -236,7 +246,7 @@ ApplicationWindow {
                     Button {
                         objectName: "startGame"
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: game.started ? "Новая игра" : "Начать игру"
+                        text: game.started ? app.tr("Новая игра", "New game") : app.tr("Начать игру", "Start game")
                         onClicked: {
                             app.cancelBotAnimations()
                             app.botActionQueue = []
@@ -250,7 +260,7 @@ ApplicationWindow {
                     Button {
                         objectName: "rulesButton"
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "Правила"
+                        text: app.tr("Правила", "Rules")
                         onClicked: pageStack.push(Qt.resolvedUrl("RulesPage.qml"))
                     }
                 }
@@ -659,8 +669,8 @@ ApplicationWindow {
                                 height: width * 923 / 612
                                 y: deck.thickness * (7 - index) / 7
                                 radius: width * 0.06
-                                color: "#143d22"
-                                border.color: "#8bbc95"
+                                color: app.lightTheme ? "#d4ecd9" : "#143d22"
+                                border.color: app.lightTheme ? "#41794e" : "#8bbc95"
                                 border.width: 1
                             }
                         }
@@ -670,11 +680,11 @@ ApplicationWindow {
                             width: deck.width
                             height: width * 923 / 612
                             radius: width * 0.06
-                            color: "#001b0c"
-                            border.color: "#8bbc95"
+                            color: app.lightTheme ? "#e4ffe9" : "#001b0c"
+                            border.color: app.lightTheme ? "#41794e" : "#8bbc95"
                             border.width: 1
                             clip: true
-                            CreatureArt { anchors.fill: parent }
+                            CreatureArt { anchors.fill: parent; lightTheme: app.lightTheme }
                         }
                     }
 
@@ -800,6 +810,7 @@ ApplicationWindow {
                                                     animalsView.cardHeight * (1 + animalsView.maxTraits * 0.18) :
                                                     animalsView.cardWidth
                                             AnimalCard {
+                                                lightTheme: app.lightTheme
                                                 id: animalCard
                                                 objectName: "animalCard" + animalSlot.animal.id
                                                 x: zone.horizontalSeat ? (parent.width - width) / 2 :
@@ -845,6 +856,7 @@ ApplicationWindow {
                                         property real centerY: (firstCenter.y + secondCenter.y) / 2 +
                                                                (zone.relativeSeat === 2 ? 1 : zone.relativeSeat === 0 ? -1 : 0) * animalsView.cardHeight / 2
                                         HandCard {
+                                            lightTheme: app.lightTheme
                                             objectName: "pairCard" + modelData.id
                                             x: pairLink.centerX - width / 2
                                             y: pairLink.centerY - height / 2
@@ -863,7 +875,7 @@ ApplicationWindow {
                                     anchors.centerIn: parent
                                     visible: animalRepeater.count === 0
                                     width: parent.width - 4
-                                    text: "Нет животных"
+                                    text: app.tr("Нет животных", "No animals")
                                     horizontalAlignment: Text.AlignHCenter
                                     wrapMode: Text.Wrap
                                     font.pixelSize: Math.max(9, Math.min(page.unit, table.width * 0.027))
@@ -970,7 +982,7 @@ ApplicationWindow {
                         PullDownMenu {
                             MenuItem {
                                 visible: page.selectedPirate >= 0 || page.selectedAttacker >= 0
-                                text: "Отменить выбор"
+                                text: app.tr("Отменить выбор", "Cancel selection")
                                 onClicked: {
                                     page.selectedPirate = -1
                                     page.selectedAttacker = -1
@@ -980,7 +992,7 @@ ApplicationWindow {
                                 objectName: "finishTurn"
                                 visible: game.phase === "development" || game.phase === "feeding"
                                 enabled: game.phase !== "feeding" || game.feedingActionDone || game.foodSupply <= 0 || !game.activePlayerHungry
-                                text: game.phase === "feeding" && game.feedingActionDone ? "Завершить ход" : "Пас"
+                                text: game.phase === "feeding" && game.feedingActionDone ? app.tr("Завершить ход", "End turn") : app.tr("Пас", "Pass")
                                 onClicked: {
                                     app.selectedCardIndex = -1
                                     if (game.phase === "development")
@@ -991,12 +1003,12 @@ ApplicationWindow {
                             }
                             MenuItem {
                                 visible: game.phase === "result" && !game.gameFinished
-                                text: "Следующий раунд"
+                                text: app.tr("Следующий раунд", "Next round")
                                 onClicked: game.nextRound()
                             }
                             MenuItem {
                                 visible: game.phase === "result" && game.gameFinished
-                                text: "Новая игра"
+                                text: app.tr("Новая игра", "New game")
                                 onClicked: {
                                     game.resetGame()
                                     pageStack.navigateBack()
@@ -1017,8 +1029,8 @@ ApplicationWindow {
                                 id: persistenceMessage
                                 width: parent.width
                                 visible: game.persistenceError.length > 0
-                                text: game.persistenceError
-                                color: "#ff9d8b"
+                                text: app.message(game.persistenceError)
+                                color: app.lightTheme ? "#9b271c" : "#ff9d8b"
                                 font.pixelSize: page.unit
                                 wrapMode: Text.Wrap
                             }
@@ -1033,6 +1045,7 @@ ApplicationWindow {
                                 Repeater {
                                     model: game.hand
                                     delegate: HandCard {
+                                        lightTheme: app.lightTheme
                                         width: handView.cardWidth
                                         height: handView.cardHeight
                                         card: modelData
@@ -1099,7 +1112,7 @@ ApplicationWindow {
                             Text {
                                 width: parent.width
                                 visible: game.phase === "result"
-                                text: game.gameFinished ? "Игра завершена" : "Раунд завершён"
+                                text: game.gameFinished ? app.tr("Игра завершена", "Game over") : app.tr("Раунд завершён", "Round complete")
                                 color: Theme.primaryColor
                                 font.bold: true
                                 font.pixelSize: page.unit * 1.2
@@ -1108,8 +1121,8 @@ ApplicationWindow {
                                 model: game.phase === "result" ? game.players : []
                                 delegate: Text {
                                     width: sidebarContent.width
-                                    text: (modelData.winner ? "★ " : "") + modelData.name + ": " + modelData.score + " очков · " +
-                                          modelData.animals.length + " выживших · снос: " + modelData.discardCount
+                                    text: (modelData.winner ? "★ " : "") + app.playerName(modelData.name) + ": " + modelData.score + app.tr(" очков · ", " points · ") +
+                                          modelData.animals.length + app.tr(" выживших · снос: ", " survivors · discard: ") + modelData.discardCount
                                     color: Theme.primaryColor
                                     wrapMode: Text.Wrap
                                     font.pixelSize: page.unit
@@ -1122,6 +1135,7 @@ ApplicationWindow {
 
                 HandCard {
                     id: draggedCard
+                    lightTheme: app.lightTheme
                     z: 8
                     visible: page.draggingCard && page.dragCard !== null
                     x: page.dragX - width / 2
@@ -1150,6 +1164,7 @@ ApplicationWindow {
                     border.color: "#647d68"
                 }
                 AnimalCard {
+                    lightTheme: app.lightTheme
                     z: 8
                     visible: page.attackAnimal !== null
                     x: page.attackX - width / 2
@@ -1218,6 +1233,7 @@ ApplicationWindow {
                     }
                     MouseArea { anchors.fill: parent }
                     HandCard {
+                        lightTheme: app.lightTheme
                         visible: botPlayback.action &&
                                  (botPlayback.action.kind === "trait" || botPlayback.action.kind === "pair")
                         width: botPlayback.cardWidth
@@ -1237,9 +1253,9 @@ ApplicationWindow {
                         y: botPlayback.origin.y + (botPlayback.destination.y - botPlayback.origin.y) * botPlayback.progress - height / 2
                         rotation: botPlayback.cardRotation
                         radius: width * 0.05
-                        color: "#001b0c"
+                        color: app.lightTheme ? "#e4ffe9" : "#001b0c"
                         clip: true
-                        CreatureArt { anchors.fill: parent }
+                        CreatureArt { anchors.fill: parent; lightTheme: app.lightTheme }
                     }
                     Rectangle {
                         visible: botPlayback.action && botPlayback.action.kind === "food"
@@ -1277,14 +1293,14 @@ ApplicationWindow {
                     width: feedbackText.implicitWidth + page.gap * 4
                     height: feedbackText.implicitHeight + page.gap * 2
                     radius: height / 2
-                    color: "#dd385c3e"
+                    color: app.lightTheme ? "#dde0f2e3" : "#dd385c3e"
                     opacity: 0
                     Text {
                         id: feedbackText
                         anchors.centerIn: parent
-                        text: page.dropNotice
+                        text: app.message(page.dropNotice)
                         font.pixelSize: page.unit
-                        color: "white"
+                        color: app.lightTheme ? "#102816" : "white"
                     }
                     SequentialAnimation {
                         id: dropFeedback
@@ -1299,7 +1315,7 @@ ApplicationWindow {
                     objectName: "diceOverlay"
                     anchors.fill: parent
                     visible: game.phase === "roll" && !app.botActionCurrent
-                    color: "#e6001009"
+                    color: app.lightTheme ? "#e6edf9ef" : "#e6001009"
                     z: 12
                     property bool rolling: false
                     property int firstFace: 1
@@ -1313,10 +1329,10 @@ ApplicationWindow {
                         spacing: page.gap * 2
                         Text {
                             width: parent.width
-                            text: "Бросьте кубики для кормовой базы"
+                            text: app.tr("Бросьте кубики для кормовой базы", "Roll dice for the food supply")
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
-                            color: "white"
+                            color: app.lightTheme ? "#102816" : "white"
                             font.pixelSize: page.unit * 1.4
                         }
                         Row {
@@ -1336,8 +1352,8 @@ ApplicationWindow {
                                     radius: width * 0.17
                                     rotation: diceOverlay.rolling ? diceRow.rotation * (index === 0 ? 1.1 : -1.1) : 0
                                     gradient: Gradient {
-                                        GradientStop { position: 0; color: "#123d23" }
-                                        GradientStop { position: 1; color: "#001409" }
+                                        GradientStop { position: 0; color: app.lightTheme ? "#def4e3" : "#123d23" }
+                                        GradientStop { position: 1; color: app.lightTheme ? "#b6dfc0" : "#001409" }
                                     }
                                     border.color: "#72b885"
                                     border.width: 1
@@ -1358,19 +1374,19 @@ ApplicationWindow {
                                                 width: parent.width * 2.5
                                                 height: width
                                                 radius: width / 2
-                                                color: "#20a8ffba"
+                                                color: app.lightTheme ? "#20206130" : "#20a8ffba"
                                             }
                                             Rectangle {
                                                 anchors.centerIn: parent
                                                 width: parent.width * 1.6
                                                 height: width
                                                 radius: width / 2
-                                                color: "#65bcffca"
+                                                color: app.lightTheme ? "#65347c43" : "#65bcffca"
                                             }
                                             Rectangle {
                                                 anchors.fill: parent
                                                 radius: width / 2
-                                                color: "#e1ffe8"
+                                                color: app.lightTheme ? "#163d20" : "#e1ffe8"
                                             }
                                         }
                                     }
@@ -1380,7 +1396,7 @@ ApplicationWindow {
                                 visible: game.playerCount !== 3
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "+ 2"
-                                color: "#e1eee0"
+                                color: app.lightTheme ? "#163d20" : "#e1eee0"
                                 font.pixelSize: page.unit * 1.8
                                 font.bold: true
                             }
@@ -1388,16 +1404,16 @@ ApplicationWindow {
                         Text {
                             width: parent.width
                             visible: game.foodRoll.length > 0 && !diceOverlay.rolling
-                            text: "Кормовая база: " + game.foodSupply
+                            text: app.tr("Кормовая база: ", "Food supply: ") + game.foodSupply
                             horizontalAlignment: Text.AlignHCenter
-                            color: "#e1eee0"
+                            color: app.lightTheme ? "#163d20" : "#e1eee0"
                             font.pixelSize: page.unit * 1.2
                         }
                         Button {
                             objectName: "rollFoodButton"
                             anchors.horizontalCenter: parent.horizontalCenter
                             enabled: !diceAnimation.running
-                            text: game.foodRoll.length ? "Продолжить" : "Бросить кубики"
+                            text: game.foodRoll.length ? app.tr("Продолжить", "Continue") : app.tr("Бросить кубики", "Roll dice")
                             onClicked: {
                                 if (game.foodRoll.length)
                                     game.finishFoodRoll()
@@ -1442,7 +1458,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     visible: !app.botActionCurrent && game.defense && game.defense.target !== undefined
                     onVisibleChanged: if (visible) page.defenseConfirmed = false
-                    color: "#f21b2520"
+                    color: app.lightTheme ? "#f2edf5ed" : "#f21b2520"
                     z: 11
                     SilicaFlickable {
                         anchors.fill: parent
@@ -1456,10 +1472,10 @@ ApplicationWindow {
                             Text {
                                 width: parent.width
                                 text: page.defenseReady
-                                      ? "Защита животного " + game.defense.target
-                                      : "Передайте устройство: " + game.defense.owner
+                                      ? app.tr("Защита животного ", "Defend animal ") + game.defense.target
+                                      : app.tr("Передайте устройство: ", "Pass the device to: ") + app.playerName(game.defense.owner)
                                 horizontalAlignment: Text.AlignHCenter
-                                color: "white"
+                                color: app.lightTheme ? "#102816" : "white"
                                 font.pixelSize: page.unit * 1.3
                                 wrapMode: Text.Wrap
                             }
@@ -1467,14 +1483,14 @@ ApplicationWindow {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 width: parent.width
                                 visible: !page.defenseReady
-                                text: "Продолжить"
+                                text: app.tr("Продолжить", "Continue")
                                 onClicked: page.defenseConfirmed = true
                             }
                             Button {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 width: parent.width
                                 visible: page.defenseReady && game.defense.fast === true
-                                text: "Быстрое: бросить кубик"
+                                text: app.tr("Быстрое: бросить кубик", "Fast: roll a die")
                                 onClicked: game.resolveDefense("fast", -1)
                             }
                             Repeater {
@@ -1483,7 +1499,7 @@ ApplicationWindow {
                                 delegate: Button {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     width: defenseColumn.width
-                                    text: "Мимикрия → животное " + modelData.id
+                                    text: app.tr("Мимикрия → животное ", "Mimicry → animal ") + modelData.id
                                     onClicked: game.resolveDefense("mimic", modelData.id)
                                 }
                             }
@@ -1492,7 +1508,7 @@ ApplicationWindow {
                                 delegate: Button {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     width: defenseColumn.width
-                                    text: "Отбросить: " + modelData.name
+                                    text: app.tr("Отбросить: ", "Discard: ") + app.traitName(modelData.name)
                                     onClicked: game.resolveDefense("tail", modelData.id)
                                 }
                             }
@@ -1502,7 +1518,7 @@ ApplicationWindow {
                                 visible: page.defenseReady && !game.defense.fast &&
                                          game.defense.alternatives !== undefined &&
                                          game.defense.alternatives.length === 0
-                                text: "Не отбрасывать свойство"
+                                text: app.tr("Не отбрасывать свойство", "Do not discard a trait")
                                 onClicked: game.resolveDefense("accept", -1)
                             }
                         }
@@ -1513,7 +1529,7 @@ ApplicationWindow {
                     objectName: "piracyOverlay"
                     anchors.fill: parent
                     visible: page.piracyTarget !== null
-                    color: "#bb000000"
+                    color: app.lightTheme ? "#bbffffff" : "#bb000000"
                     z: 10
                     Column {
                         anchors.centerIn: parent
@@ -1521,26 +1537,26 @@ ApplicationWindow {
                         spacing: page.gap
                         Text {
                             width: parent.width
-                            text: "Какую фишку забрать?"
+                            text: app.tr("Какую фишку забрать?", "Which token should be taken?")
                             horizontalAlignment: Text.AlignHCenter
-                            color: "white"
+                            color: app.lightTheme ? "#102816" : "white"
                             font.pixelSize: page.unit * 1.3
                         }
                         Button {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Светлую"
+                            text: app.tr("Светлую", "Light")
                             enabled: page.piracyTarget && page.piracyTarget.lightFood > 0
                             onClicked: page.stealSelectedFood(true)
                         }
                         Button {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Тёмную"
+                            text: app.tr("Тёмную", "Dark")
                             enabled: page.piracyTarget && page.piracyTarget.darkFood > 0
                             onClicked: page.stealSelectedFood(false)
                         }
                         Button {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Отмена"
+                            text: app.tr("Отмена", "Cancel")
                             onClicked: { page.piracyTarget = null; page.selectedPirate = -1 }
                         }
                     }
@@ -1549,7 +1565,7 @@ ApplicationWindow {
                     objectName: "fatOverlay"
                     anchors.fill: parent
                     visible: page.fatAnimal !== null
-                    color: "#bb000000"
+                    color: app.lightTheme ? "#bbffffff" : "#bb000000"
                     z: 11
                     SilicaFlickable {
                         anchors.fill: parent
@@ -1561,8 +1577,8 @@ ApplicationWindow {
                             spacing: page.gap
                             Text {
                                 width: parent.width
-                                text: "Сколько фишек жирового запаса использовать?"
-                                color: "white"
+                                text: app.tr("Сколько фишек жирового запаса использовать?", "How many fat tokens should be used?")
+                                color: app.lightTheme ? "#102816" : "white"
                                 wrapMode: Text.Wrap
                                 horizontalAlignment: Text.AlignHCenter
                                 font.pixelSize: page.unit * 1.3
@@ -1593,7 +1609,7 @@ ApplicationWindow {
                             }
                             Button {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                text: "Отмена"
+                                text: app.tr("Отмена", "Cancel")
                                 onClicked: page.fatAnimal = null
                             }
                         }
@@ -1603,7 +1619,7 @@ ApplicationWindow {
                 Rectangle {
                     anchors.fill: parent
                     visible: page.inspectedAnimal !== null
-                    color: "#bb000000"
+                    color: app.lightTheme ? "#bbffffff" : "#bb000000"
                     z: 9
                     MouseArea { anchors.fill: parent; onClicked: page.inspectedAnimal = null }
                     Rectangle {
@@ -1611,7 +1627,7 @@ ApplicationWindow {
                         width: Math.min(parent.width * 0.9, Theme.dp(600))
                         height: Math.min(parent.height * 0.85, traitColumn.height + page.gap * 4)
                         radius: page.gap
-                        color: "#202820"
+                        color: app.lightTheme ? "#e2eee2" : "#202820"
                         SilicaFlickable {
                             anchors.fill: parent
                             anchors.margins: page.gap * 2
@@ -1623,16 +1639,16 @@ ApplicationWindow {
                                 spacing: page.gap * 2
                                 Text {
                                     width: parent.width
-                                    text: "Свойства животного"
-                                    color: "white"
+                                    text: app.tr("Свойства животного", "Animal traits")
+                                    color: app.lightTheme ? "#102816" : "white"
                                     font.bold: true
                                     font.pixelSize: page.unit * 1.3
                                 }
                                 Text {
                                     width: parent.width
                                     visible: page.inspectedAnimal && page.inspectedAnimal.traits.length === 0
-                                    text: "Нет свойств"
-                                    color: "white"
+                                    text: app.tr("Нет свойств", "No traits")
+                                    color: app.lightTheme ? "#102816" : "white"
                                     font.pixelSize: page.unit
                                 }
                                 Grid {
@@ -1652,6 +1668,7 @@ ApplicationWindow {
                                                                   ? modelData.secondaryTrait : modelData.trait
                                             spacing: page.gap
                                             HandCard {
+                                                lightTheme: app.lightTheme
                                                 objectName: "detailCard" + index
                                                 width: parent.width
                                                 height: width * 923 / 612
@@ -1665,7 +1682,7 @@ ApplicationWindow {
                                                     color: "transparent"
                                                     radius: width * 0.05
                                                     border.width: 3
-                                                    border.color: "#c5ffcf"
+                                                    border.color: app.lightTheme ? "#246a34" : "#c5ffcf"
                                                 }
                                                 MouseArea {
                                                     objectName: "detailActivation" + index
@@ -1678,10 +1695,10 @@ ApplicationWindow {
                                                 objectName: "traitPartner"
                                                 width: parent.width
                                                 visible: modelData.partnerId !== undefined
-                                                text: visible ? "Связано с животным " + modelData.partnerId +
+                                                text: visible ? app.tr("Связано с животным ", "Linked to animal ") + modelData.partnerId +
                                                       (parent.name === "Симбиоз"
-                                                       ? (modelData.symbiont ? " · симбионт" : " · защищено") : "") : ""
-                                                color: "white"
+                                                       ? (modelData.symbiont ? app.tr(" · симбионт", " · symbiont") : app.tr(" · защищено", " · protected")) : "") : ""
+                                                color: app.lightTheme ? "#102816" : "white"
                                                 wrapMode: Text.Wrap
                                                 font.pixelSize: page.unit
                                             }
@@ -1690,7 +1707,7 @@ ApplicationWindow {
                                 }
                                 Button {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    text: "Закрыть"
+                                    text: app.tr("Закрыть", "Close")
                                     onClicked: page.inspectedAnimal = null
                                 }
                             }
@@ -1702,7 +1719,7 @@ ApplicationWindow {
                 Rectangle {
                     anchors.fill: parent
                     visible: game.phase === "transfer" && !app.botActionCurrent
-                    color: "#f21b2520"
+                    color: app.lightTheme ? "#f2edf5ed" : "#f21b2520"
                     z: 10
                     Column {
                         anchors.centerIn: parent
@@ -1710,24 +1727,24 @@ ApplicationWindow {
                         spacing: page.gap * 2
                         Text {
                             width: parent.width
-                            text: "Передайте устройство\n" +
-                                  (game.players[game.activePlayer] ? game.players[game.activePlayer].name : "")
-                            color: "#f3ead5"
+                            text: app.tr("Передайте устройство\n", "Pass the device to\n") +
+                                  (game.players[game.activePlayer] ? app.playerName(game.players[game.activePlayer].name) : "")
+                            color: app.lightTheme ? "#102816" : "#f3ead5"
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                             font.pixelSize: Math.max(18, page.unit * 1.5)
                         }
                         Text {
                             width: parent.width
-                            text: "Рука откроется после нажатия."
-                            color: "#cfc5ac"
+                            text: app.tr("Рука откроется после нажатия.", "The hand will appear after you continue.")
+                            color: app.lightTheme ? "#36543d" : "#cfc5ac"
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                             font.pixelSize: page.unit
                         }
                         Button {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Продолжить"
+                            text: app.tr("Продолжить", "Continue")
                             onClicked: game.acknowledgeTransfer()
                         }
                     }

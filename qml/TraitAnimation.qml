@@ -4,6 +4,9 @@ Item {
     id: root
     property string name: ""
     property bool playing: true
+    property bool lightTheme: false
+    layer.enabled: lightTheme
+    layer.effect: LightArtwork {}
     readonly property bool originalCardFrame: ((name === "swimming" || name === "cooperation"
             || name === "mimicry" || name === "scavenger" || name === "symbiosis"
             || name === "piracy" || name === "tail-loss" || name === "communication"

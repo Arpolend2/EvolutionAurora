@@ -165,7 +165,7 @@ python training\supervise.py --log training\outputs\training-3players.log -- --s
 
 ```powershell
 cd training
-python export_policy.py ..\BotWeights.h models\policy-round-win-league-epoch-030.pt models\policy-3players-recovery-epoch-045.pt models\policy-4players-recovery-epoch-071.pt
+python export_policy.py ..\BotWeights.h models\policy-league-epoch-125.pt models\policy-3players-recovery-epoch-045.pt models\policy-4players-recovery-epoch-071.pt
 ```
 
 Контрольные точки встроенных моделей находятся в `training/models`. `EvolutionBot`

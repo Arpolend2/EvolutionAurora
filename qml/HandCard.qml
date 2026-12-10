@@ -1,4 +1,5 @@
 import QtQuick 2.6
+import "English.js" as English
 
 Item {
     id: root
@@ -7,11 +8,16 @@ Item {
     property int selectedProperty: 0
     property bool animateIllustration: false
     property bool interactive: true
+    property bool lightTheme: false
+    property bool english: Qt.locale().name.toLowerCase().indexOf("en") === 0
     property bool symbiosisPointsRight: false
     signal pressedAt(real x, real y, int propertyIndex)
     signal movedAt(real x, real y)
     signal releasedAt(real x, real y)
     signal cancelled()
+
+    layer.enabled: lightTheme
+    layer.effect: LightArtwork {}
 
     function artworkPath(value) {
         if (!value)
@@ -88,6 +94,77 @@ Item {
         }
     }
     Item {
+        objectName: "englishCardText"
+        visible: root.english && !!root.card && !!English.traits[root.card.trait]
+        x: artwork.x + (artwork.width - artwork.paintedWidth) / 2
+        y: artwork.y + (artwork.height - artwork.paintedHeight) / 2
+        width: artwork.paintedWidth
+        height: artwork.paintedHeight
+        Rectangle {
+            x: parent.width * 0.025
+            y: parent.height * 0.025
+            width: parent.width * 0.95
+            height: parent.height * (root.card && root.card.trait === "Большой" ? 0.13 : 0.19)
+            color: "#012001"
+            Text {
+                objectName: "englishCardTitle"
+                anchors.fill: parent
+                anchors.margins: parent.width * 0.025
+                anchors.leftMargin: parent.width * (root.card && root.card.trait === "Симбиоз" ? 0.16 : 0.025)
+                text: root.card && English.traits[root.card.trait] ? English.traits[root.card.trait][0] : ""
+                color: "#d7ffe5"
+                font.bold: true
+                font.pixelSize: parent.width * 0.12
+                fontSizeMode: Text.Fit
+                minimumPixelSize: 1
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignTop
+                wrapMode: Text.WordWrap
+            }
+        }
+        Rectangle {
+            x: parent.width * 0.035
+            y: parent.height * 0.555
+            width: parent.width * 0.93
+            height: parent.height * 0.25
+            color: "#012001"
+            Text {
+                objectName: "englishCardDescription"
+                anchors.fill: parent
+                anchors.margins: parent.width * 0.025
+                text: root.card && English.traits[root.card.trait] ? English.traits[root.card.trait][1] : ""
+                color: "#d7ffe5"
+                font.pixelSize: parent.width * 0.054
+                fontSizeMode: Text.Fit
+                minimumPixelSize: 1
+                wrapMode: Text.WordWrap
+            }
+        }
+        Rectangle {
+            visible: !!root.card && !!root.card.secondaryTrait && !!English.traits[root.card.secondaryTrait]
+            x: root.card && root.card.secondaryTrait === "Хищник" ? parent.width * 0.23 : 0
+            y: parent.height * 0.835
+            width: parent.width * 0.73
+            height: parent.height * 0.155
+            color: "#012001"
+            Text {
+                objectName: "englishCardSecondary"
+                anchors.fill: parent
+                anchors.margins: parent.width * 0.025
+                rotation: 180
+                text: root.card && English.traits[root.card.secondaryTrait] ? English.traits[root.card.secondaryTrait][0] : ""
+                color: "#d7ffe5"
+                font.bold: true
+                font.pixelSize: parent.width * 0.16
+                fontSizeMode: Text.Fit
+                minimumPixelSize: 1
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+    Item {
         id: symbiosisArrow
         objectName: "symbiosisArrow"
         visible: illustration.name === "symbiosis"
@@ -125,7 +202,7 @@ Item {
         anchors.fill: parent
         visible: root.selected
         radius: width * 0.052
-        color: "#ffffff"
+        color: root.lightTheme ? "#00310a" : "#ffffff"
         opacity: 0.09
     }
     MouseArea {

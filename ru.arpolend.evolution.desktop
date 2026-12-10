@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Эволюция
+Name=Evolution
+Name[ru]=Эволюция
 Icon=ru.arpolend.evolution
 Exec=/usr/bin/ru.arpolend.evolution
 X-Nemo-Application-Type=silica-qt5

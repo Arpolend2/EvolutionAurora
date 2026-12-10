@@ -5,6 +5,8 @@
         <file>qml/AnimalCard.qml</file>
         <file>qml/HandCard.qml</file>
         <file>qml/TraitAnimation.qml</file>
+        <file>qml/LightArtwork.qml</file>
+        <file>qml/English.js</file>
         <file>qml/RulesPage.qml</file>
         <file>assets/art/animal.png</file>
         <file>assets/art/black-wood.png</file>

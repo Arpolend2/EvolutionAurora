@@ -64,6 +64,7 @@ public:
     Q_INVOKABLE bool useFat(int animalId, int count);
     Q_INVOKABLE bool stealFood(int animalId, int targetId, bool lightFood);
     Q_INVOKABLE bool resolveDefense(const QString& action, int choice = -1);
+    Q_INVOKABLE int rollFastDefense();
     Q_INVOKABLE void passDevelopment();
     Q_INVOKABLE bool rollFood();
     Q_INVOKABLE bool finishFoodRoll();
@@ -80,6 +81,7 @@ signals:
 private:
     friend class EvolutionBot;
     friend class EvolutionBotEncoder;
+    friend class EvolutionSimulator;
 
     struct Card
     {
@@ -158,8 +160,10 @@ private:
                            bool fromSupply, int sourceAnimal = -1);
     void removePairsForAnimal(int animalId);
     void continueAttack();
+    bool resolveDefenseAction(const QString& action, int choice, int* rolled);
     void finishAttack(bool eaten, int discardedCard = -1);
-    void finishFeedingAction();
+    void finishFeedingAction(bool endTurn = false);
+    void endFeedingTurn();
     bool hasFeedingAction() const;
     bool autoPassFeeding();
     void scheduleAutoPassFeeding();
@@ -206,6 +210,7 @@ private:
     bool defense_original_fast_used_ = false;
     bool defense_redirected_ = false;
     bool feeding_action_done_ = false;
+    bool human_took_supply_food_ = false;
     bool feeding_turn_changed_ = false;
     int consecutive_passes_ = 0;
     bool bot_acting_ = false;

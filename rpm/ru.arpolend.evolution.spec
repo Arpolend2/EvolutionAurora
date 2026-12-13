@@ -1,7 +1,7 @@
 Name:       ru.arpolend.evolution
 Summary:    Эволюция для Aurora OS
 Version:    1.0.1
-Release:    1
+Release:    5
 License:    GPL-3.0-only
 Source0:    %{name}-%{version}.tar.bz2
 

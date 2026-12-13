@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from simulator_process import add_simulator_arguments
+
 
 def confirmed_target(log):
     target = None
@@ -43,7 +45,7 @@ def main():
     parser = argparse.ArgumentParser(description="Start continuous league training after a confirmed target")
     parser.add_argument("--process-id", type=int, required=True)
     parser.add_argument("--training-log", type=Path, required=True)
-    parser.add_argument("--simulator-dir", type=Path, required=True)
+    add_simulator_arguments(parser)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.process_id <= 0:
@@ -55,8 +57,9 @@ def main():
     snapshots = previous_snapshots(target)
     print(f"Confirmed target: {target}", flush=True)
     print("League opponents: " + ", ".join(str(path) for path in snapshots), flush=True)
+    simulator_option = "--simulator-exe" if args.simulator.suffix.lower() == ".exe" else "--simulator-dir"
     command = [sys.executable, "-u", str(Path(__file__).with_name("train.py")),
-               "--simulator-dir", str(args.simulator_dir), "--output", str(args.output),
+               simulator_option, str(args.simulator), "--output", str(args.output),
                "--resume", str(target), "--device", "xpu", "--gpu-inference",
                "--games", "256", "--batch", "4", "--workers", "1",
                "--update-chunk", "64", "--evaluate", "100", "--actor-critic",

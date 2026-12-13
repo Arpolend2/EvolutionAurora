@@ -1,6 +1,8 @@
 import itertools
 import io
 import json
+import os
+import copy
 import sys
 import tempfile
 import unittest
@@ -15,9 +17,174 @@ from torch import nn
 import train
 import after_target
 import supervise
+from structured_policy import FORMAT as STRUCTURED_FORMAT
+from structured_policy import StructuredPolicy, _dense_aggregate, _dense_lookup
 
 
 class PolicyTests(unittest.TestCase):
+    @staticmethod
+    def structured_example():
+        return {
+            "observation": {
+                "global": [0.1, 0.2, 0, 0, 1, 1, 0.3],
+                "phase": "development",
+                "players": [
+                    {"features": [0.1, 0.5, 0.2, 0.0, 0]},
+                    {"features": [0.2, 0.4, 0.3, 0.1, 0]},
+                ],
+                "hand": [[1, 2], [3, 0]],
+                "animals": [
+                    {"owner": 0, "features": [0.2] * 12, "traits": [1, 3]},
+                    {"owner": 1, "features": [0.4] * 12, "traits": [4]},
+                ],
+                "pairs": [[0, 1, 7]],
+            },
+            "actions": [
+                {"kind_id": 0, "trait_id": 2, "card_index": 0, "amount": 0,
+                 "property": 0, "first_animal": 0, "second_animal": -1,
+                 "features": [0.0] * train.FEATURES},
+                {"kind_id": 4, "trait_id": 0, "card_index": -1, "amount": 0.2,
+                 "property": 0, "first_animal": 1, "second_animal": -1,
+                 "features": [1.0] * train.FEATURES},
+            ],
+        }
+
+    def test_structured_policy_masks_padding_and_trains_value_head(self):
+        torch.manual_seed(11)
+        model = StructuredPolicy()
+        first = self.structured_example()
+        second = self.structured_example()
+        second["actions"] = second["actions"][:1]
+        logits, mask, state = model.score_batch([first, second], "cpu")
+        self.assertEqual(tuple(logits.shape), (2, 2))
+        self.assertEqual(mask.tolist(), [[True, True], [True, False]])
+        self.assertTrue(torch.isneginf(logits[1, 1]))
+        value = model.value_head(state).sum()
+        value.backward()
+        self.assertTrue(all(parameter.grad is None or torch.isfinite(parameter.grad).all()
+                            for parameter in model.parameters()))
+
+    def test_structured_policy_is_equivariant_to_animal_order(self):
+        torch.manual_seed(12)
+        model = StructuredPolicy().eval()
+        example = self.structured_example()
+        permuted = self.structured_example()
+        permuted["observation"]["animals"].reverse()
+        permuted["observation"]["pairs"] = [[1, 0, 7]]
+        permuted["actions"][0]["first_animal"] = 1
+        permuted["actions"][1]["first_animal"] = 0
+        with torch.inference_mode():
+            original = model.score_observation(example["observation"], example["actions"])
+            reordered = model.score_observation(permuted["observation"], permuted["actions"])
+        torch.testing.assert_close(original, reordered, atol=1e-6, rtol=1e-6)
+
+    def test_structured_policy_rejects_invalid_action_references(self):
+        example = self.structured_example()
+        example["actions"][0]["first_animal"] = 99
+        with self.assertRaisesRegex(ValueError, "first_animal"):
+            StructuredPolicy().score_observation(example["observation"], example["actions"])
+
+    def test_dense_graph_operations_preserve_duplicate_index_gradients(self):
+        torch.manual_seed(15)
+        indices = torch.tensor([[1, 1, 2, 0], [0, 0, 1, 1]])
+        source = torch.randn(2, 3, 5)
+        first = source.clone().requires_grad_()
+        second = source.clone().requires_grad_()
+        expected = first.gather(1, indices.unsqueeze(-1).expand(-1, -1, 5))
+        actual = _dense_lookup(second, indices)
+        weights = torch.randn_like(actual)
+        (expected * weights).sum().backward()
+        (actual * weights).sum().backward()
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(first.grad, second.grad)
+        messages = torch.randn(2, 4, 5)
+        expected_sum = torch.zeros(2, 3, 5).scatter_add(
+            1, indices.unsqueeze(-1).expand(-1, -1, 5), messages
+        )
+        torch.testing.assert_close(_dense_aggregate(messages, indices, 3), expected_sum)
+
+    @unittest.skipUnless(os.environ.get("EVOLUTION_TEST_DIRECTML_NAME"), "DirectML test not requested")
+    def test_directml_update_matches_cpu(self):
+        import torch_directml
+        name = os.environ["EVOLUTION_TEST_DIRECTML_NAME"]
+        matches = [i for i in range(torch_directml.device_count()) if
+                   torch_directml.device_name(i).strip("\0") == name]
+        self.assertEqual(len(matches), 1)
+        device = torch_directml.device(matches[0])
+        torch.manual_seed(16)
+        cpu = StructuredPolicy()
+        gpu = StructuredPolicy().to(device)
+        checkpoint_path = os.environ.get("EVOLUTION_TEST_CHECKPOINT")
+        checkpoint = train.load_checkpoint(cpu, checkpoint_path) if checkpoint_path else None
+        gpu.load_state_dict(cpu.state_dict())
+        first = self.structured_example()
+        second = self.structured_example()
+        second["actions"] = second["actions"][:1]
+        second["observation"]["pairs"] = []
+        pending = [(first, 1, 1.0, 0), (second, 0, -1.0, -1)]
+        cpu_optimizer = torch.optim.Adam(cpu.parameters(), lr=0.0007)
+        gpu_optimizer = torch.optim.Adam(gpu.parameters(), lr=0.0007)
+        if checkpoint:
+            cpu_optimizer.load_state_dict(copy.deepcopy(checkpoint["optimizer_state"]))
+            gpu_optimizer.load_state_dict(copy.deepcopy(checkpoint["optimizer_state"]))
+        inference = train.BatchedStructuredInference(gpu, device, 1)
+        try:
+            inference(first)
+        finally:
+            inference.close()
+        gpu_loss = train.update(gpu, gpu_optimizer, pending, device, 0.3)
+        cpu_loss = train.update(cpu, cpu_optimizer, pending, "cpu", 0.3)
+        self.assertAlmostEqual(cpu_loss, gpu_loss, places=3)
+        for (name, left), (_, right) in zip(cpu.named_parameters(), gpu.named_parameters()):
+            if left.grad is not None:
+                torch.testing.assert_close(left.grad, right.grad.cpu(), rtol=0.02, atol=0.001,
+                                           msg=lambda message: f"{name} gradient: {message}")
+            # The common logit bias has mathematically zero gradient; Adam amplifies rounding.
+            tolerance = 0.0008 if name == "action_head.2.bias" else 0.0002
+            torch.testing.assert_close(left, right.detach().cpu(), rtol=0.005, atol=tolerance,
+                                       msg=lambda message: f"{name}: {message}")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "optimizer.pt"
+            torch.save(train.optimizer_state_for_checkpoint(gpu_optimizer), path)
+            saved = torch.load(path, map_location="cpu", weights_only=True)
+            for entry in saved["state"].values():
+                for value in entry.values():
+                    if torch.is_tensor(value):
+                        self.assertEqual(value.device.type, "cpu")
+                        self.assertTrue(torch.isfinite(value).all())
+
+    def test_structured_checkpoint_round_trips_and_rejects_mlp(self):
+        torch.manual_seed(13)
+        source = StructuredPolicy()
+        example = self.structured_example()
+        expected = source.score_observation(example["observation"], example["actions"])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "structured.pt"
+            torch.save({"format": STRUCTURED_FORMAT, "state_dict": source.state_dict()}, path)
+            restored = StructuredPolicy()
+            train.load_checkpoint(restored, path)
+            actual = restored.score_observation(example["observation"], example["actions"])
+            with self.assertRaisesRegex(ValueError, "incompatible checkpoint"):
+                train.load_checkpoint(train.Policy(), path)
+        torch.testing.assert_close(expected, actual)
+
+    def test_batched_structured_inference_matches_individual_calls(self):
+        torch.manual_seed(14)
+        model = StructuredPolicy().eval()
+        examples = [self.structured_example(), self.structured_example()]
+        examples[1]["actions"].pop()
+        inference = train.BatchedStructuredInference(model, "cpu", 2)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(inference, examples))
+            for example, actual in zip(examples, results):
+                expected = model.score_observation(
+                    example["observation"], example["actions"]
+                )
+                torch.testing.assert_close(actual, expected)
+        finally:
+            inference.close()
+
     def test_v1_migration_preserves_logits(self):
         torch.manual_seed(7)
         old = nn.Sequential(nn.Linear(177, 64), nn.Tanh(), nn.Linear(64, 1))
@@ -296,6 +463,28 @@ class PolicyTests(unittest.TestCase):
                 self.assertIn("optimizer_state", checkpoint)
                 self.assertIn("value_state", checkpoint)
                 self.assertEqual(checkpoint["features"], train.FEATURES)
+
+    def test_fixed_target_used_for_training_screen_and_fresh_confirmation(self):
+        state = [[0.] * train.FEATURES]
+        batch = [([(state, 0, 0, -1, 1.)], [1., -1.], {}, -1)]
+        results = [(0, 0, 2), (2, 0, 0), (3, 1, 0), (2, 0, 0), (4, 0, 0)]
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "opponent.pt"
+            train.save_checkpoint({"format": train.FORMAT, "state_dict": train.Policy().state_dict()}, target)
+            args = ["train.py", "--target-opponent", str(target), "--evaluate", "2",
+                    "--confirmation-games", "4", "--until-win-rate", "0.9", "--device", "cpu",
+                    "--simulator-dir", folder, "--games", "1", "--batch", "1",
+                    "--output", str(Path(folder) / "candidate.pt")]
+            with mock.patch("sys.argv", args), mock.patch.object(
+                    train, "collect_batch", return_value=batch) as collect, mock.patch.object(
+                    train, "evaluate", side_effect=AssertionError("heuristic used for target")), mock.patch.object(
+                    train, "evaluate_opponent", side_effect=results) as duels:
+                train.main()
+            self.assertEqual([call.args[2] for call in duels.call_args_list], [2, 2, 4, 2, 4])
+            self.assertEqual(collect.call_count, 2)
+            opponent = duels.call_args.args[1]
+            self.assertTrue(all(call.args[-1] is opponent for call in collect.call_args_list))
+            self.assertTrue(all(call.args[1] is opponent for call in duels.call_args_list))
 
     def test_restart_resumes_last_complete_epoch_without_overwriting_history(self):
         state = [[0.0] * train.FEATURES]

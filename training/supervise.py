@@ -67,8 +67,10 @@ def main():
         parser.error("--adopt-pid requires Windows and a positive process ID")
     if args.training[:1] != ["--"] or len(args.training) < 2:
         parser.error("pass train.py arguments after --")
+    training = args.training[1:]
+    has_target = any(arg.split("=", 1)[0] == "--until-win-rate" for arg in training)
     command = [sys.executable, "-u", str(Path(__file__).with_name("train.py")),
-               "--continuous", "--resume-run", *args.training[1:]]
+               "--resume-run", *([] if has_target else ["--continuous"]), *training]
     with args.log.open("ab", buffering=0) as log:
         return supervise(command, log, args.adopt_pid)
 

@@ -41,6 +41,8 @@ public:
     static float score(int playerCount, const std::vector<float>& features);
     static float probeScore(int playerCount);
     static float networkProbeScore(int playerCount);
+    static std::vector<float> graphScores(const EvolutionGame& game, int player,
+                                          const std::vector<Action>& actions);
     // Index of the best action for the player, or -1 when there is nothing to choose.
     static int choose(const EvolutionGame& game, int player, const std::vector<Action>& actions);
     static bool apply(EvolutionGame& game, const Action& action);

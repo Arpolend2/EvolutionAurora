@@ -29,6 +29,9 @@ Item {
     }
     property bool interactive: true
     property bool attackDragEnabled: false
+    property bool attackerHighlighted: false
+    property bool defenseTargetHighlighted: false
+    property var highlightedTraitIds: []
     signal clicked()
     signal dragStarted(real x, real y)
     signal dragMoved(real x, real y)
@@ -56,7 +59,7 @@ Item {
             z: -index - 1
             card: modelData
             rotation: sleepingCard ? 90 : modelData.propertyIndex === 1 ? 180 : 0
-            selected: modelData.usable === true
+            selected: modelData.usable === true || root.highlightedTraitIds.indexOf(modelData.id) >= 0
             interactive: false
             property int foodOffset: root.foodOffset(index)
             property int foodCount: Math.min(root.foodCapacity(modelData),
@@ -114,6 +117,25 @@ Item {
         clip: true
 
         CreatureArt { anchors.fill: parent; lightTheme: root.lightTheme }
+    }
+
+    Rectangle {
+        objectName: "attackHighlight"
+        y: root.height - root.cardHeight
+        width: root.width
+        height: root.cardHeight
+        z: 3
+        visible: root.attackerHighlighted || root.defenseTargetHighlighted
+        radius: width * 0.05
+        color: "transparent"
+        border.width: 3
+        border.color: root.lightTheme ? "#246a34" : "#c5ffcf"
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: root.lightTheme ? "#00310a" : "#ffffff"
+            opacity: 0.09
+        }
     }
 
     Row {

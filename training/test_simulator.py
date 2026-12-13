@@ -6,25 +6,22 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
+from simulator_process import simulator_launch
+
 
 FEATURES = 237
 
 
 class SimulatorTests(unittest.TestCase):
     def run_games(self, baseline, count, validate=False, invalid=False, players=2):
-        simulator_dir = Path(os.environ["EVOLUTION_SIMULATOR_DIR"]).resolve()
-        command = ["docker", "run", "--rm", "-i"]
-        if validate:
-            command += ["-e", "EVOLUTION_VALIDATE_ACTIONS=1",
-                        "-e", "EVOLUTION_DEVELOPMENT_TEACHER=1",
-                        "-e", "EVOLUTION_ROUND_RESULTS=1"]
-        command += [
-            "-v", f"{simulator_dir}:/out:ro", "aurora-build-tools:5.2.1.200",
-            "/out/evolution-simulator", str(baseline), str(count), str(players),
-        ]
+        location = Path(os.environ.get("EVOLUTION_SIMULATOR_EXE") or
+                        os.environ["EVOLUTION_SIMULATOR_DIR"]).resolve()
+        flags = ("EVOLUTION_VALIDATE_ACTIONS", "EVOLUTION_DEVELOPMENT_TEACHER",
+                 "EVOLUTION_ROUND_RESULTS", "EVOLUTION_TEST_INFORMATION") if validate else ()
+        command, env = simulator_launch(location, baseline, count, players, flags)
         process = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            text=True, encoding="utf-8", bufsize=1,
+            text=True, encoding="utf-8", bufsize=1, env=env,
         )
         rng = random.Random(1729)
         phases = Counter()
@@ -49,6 +46,23 @@ class SimulatorTests(unittest.TestCase):
                     for option in options:
                         self.assertEqual(len(option["features"]), FEATURES)
                         self.assertTrue(all(isinstance(x, (int, float)) for x in option["features"]))
+                        self.assertIn(option["kind_id"], range(14))
+                        self.assertIn(option["trait_id"], range(21))
+                        self.assertGreaterEqual(option["card_index"], -1)
+                        self.assertGreaterEqual(option["first_animal"], -1)
+                        self.assertGreaterEqual(option["second_animal"], -1)
+                    observation = message["observation"]
+                    self.assertEqual(len(observation["global"]), 7)
+                    self.assertEqual(observation["phase"], message["phase"])
+                    self.assertEqual(len(observation["players"]), players)
+                    self.assertEqual(len(observation["players"][0]["features"]), 5)
+                    self.assertTrue(all(len(animal["features"]) == 12
+                                        for animal in observation["animals"]))
+                    self.assertTrue(all(
+                        0 <= edge[0] < len(observation["animals"]) and
+                        0 <= edge[1] < len(observation["animals"]) and 1 <= edge[2] <= 20
+                        for edge in observation["pairs"]
+                    ))
                     phases[message["phase"]] += 1
                     weights = [0.05 if option["kind"] in ("development_pass", "feeding_pass")
                                else 1.0 for option in options]

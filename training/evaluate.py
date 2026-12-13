@@ -7,7 +7,8 @@ from pathlib import Path
 
 import torch
 
-from train import Policy, games, load_checkpoint
+from simulator_process import add_simulator_arguments, simulator_binary
+from train import STRUCTURED_FORMAT, create_policy, games, load_checkpoint
 
 
 def wilson(wins, games_played):
@@ -21,7 +22,7 @@ def wilson(wins, games_played):
 
 
 def evaluate_model(path, simulator_dir, games_per_seat):
-    model = Policy()
+    model = create_policy_from_checkpoint(path)
     load_checkpoint(model, path)
     seats = {}
     totals = Counter()
@@ -46,9 +47,16 @@ def evaluate_model(path, simulator_dir, games_per_seat):
     }
 
 
+def create_policy_from_checkpoint(path):
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    if checkpoint.get("format") == STRUCTURED_FORMAT:
+        return create_policy("structured")
+    return create_policy("mlp")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Evaluate policies against the current two-player bot")
-    parser.add_argument("--simulator-dir", type=Path, required=True)
+    add_simulator_arguments(parser)
     parser.add_argument("--models", type=Path, nargs="+", required=True)
     parser.add_argument("--games-per-seat", type=int, default=100)
     parser.add_argument("--output", type=Path, required=True)
@@ -62,12 +70,12 @@ def main():
         "games_are_unpaired": True,
         "simulator_random_seed_controlled": False,
         "simulator_sha256": hashlib.sha256(
-            (args.simulator_dir / "evolution-simulator").read_bytes()
+            simulator_binary(args.simulator).read_bytes()
         ).hexdigest(),
         "models": [],
     }
     for path in args.models:
-        results["models"].append(evaluate_model(path, args.simulator_dir.resolve(), args.games_per_seat))
+        results["models"].append(evaluate_model(path, args.simulator.resolve(), args.games_per_seat))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"saved {args.output}", flush=True)

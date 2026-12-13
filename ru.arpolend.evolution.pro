@@ -12,7 +12,9 @@ AURORAAPP_ICONS = 86x86 108x108 128x128 172x172
 HEADERS += \
     EvolutionGame.h \
     EvolutionBot.h \
-    BotWeights.h
+    BotWeights.h \
+    GraphPolicy.h \
+    GraphBotWeights.h
 
 SOURCES += \
     main.cpp \

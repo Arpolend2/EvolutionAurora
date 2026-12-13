@@ -2,6 +2,7 @@
 
 #include "BotWeights.h"
 #include "EvolutionGame.h"
+#include "GraphPolicy.h"
 
 #include <QVariantMap>
 
@@ -9,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <unordered_map>
 
 using namespace evolution_bot;
 
@@ -39,6 +41,16 @@ bool pairTrait(const QString& name)
     return name == QStringLiteral("Сотрудничество") ||
            name == QStringLiteral("Взаимодействие") ||
            name == QStringLiteral("Симбиоз");
+}
+
+int graphTraitId(const QString& name)
+{
+    if (name.isEmpty())
+        return 0;
+    for (std::size_t index = 0; index < traits.size(); ++index)
+        if (traits[index] == name)
+            return static_cast<int>(index) + 1;
+    return 20;
 }
 
 void addTraitFeatures(std::vector<float>& result, const QString& name)
@@ -365,18 +377,95 @@ float EvolutionBot::networkProbeScore(int playerCount)
     return network(playerCount).probeScore;
 }
 
-int EvolutionBot::choose(const EvolutionGame& game, int player, const std::vector<Action>& actions)
+std::vector<float> EvolutionBot::graphScores(const EvolutionGame& game, int player,
+                                             const std::vector<Action>& actions)
 {
-    int best = -1;
-    float bestScore = 0.0f;
-    for (std::size_t index = 0; index < actions.size(); ++index) {
-        const float value = score(game.playerCount(), features(game, player, actions[index]));
-        if (best < 0 || value > bestScore) {
-            best = static_cast<int>(index);
-            bestScore = value;
+    if (actions.empty())
+        return {};
+    evolution_graph::Observation observation;
+    observation.global = {{
+        game.round_ / 10.0f, game.food_supply_ / 10.0f,
+        static_cast<float>(game.final_round_), static_cast<float>(game.feeding_action_done_),
+        static_cast<float>(game.active_player_ == player),
+        static_cast<float>(game.first_player_ == player), game.feeding_turn_ / 20.0f
+    }};
+    observation.phase = actions.front().kind >= Fast ? 2 :
+        (game.phase_ == QStringLiteral("development") ? 0 : 1);
+    std::unordered_map<int, int> animalIndices;
+    for (int offset = 0; offset < game.playerCount(); ++offset) {
+        const auto& state = game.players_[static_cast<std::size_t>((player + offset) % game.playerCount())];
+        observation.players.push_back({{
+            state.score / 30.0f, static_cast<float>(state.hand.size()) / 10.0f,
+            static_cast<float>(state.animals.size()) / 10.0f,
+            static_cast<float>(state.discard.size()) / 42.0f,
+            static_cast<float>(state.passedDevelopment)
+        }});
+        for (const auto& animal : state.animals) {
+            animalIndices.emplace(animal.id, static_cast<int>(observation.animals.size()));
+            evolution_graph::Animal encoded{};
+            encoded.owner = offset;
+            int stored = 0;
+            bool pirateUsed = false, stompUsed = false, sleptLastRound = false;
+            for (const auto& applied : animal.traits) {
+                const QString name = applied.name();
+                const int id = graphTraitId(name);
+                if (id > 0)
+                    encoded.features[12 + id - 1] = 1.0f;
+                stored += name == QStringLiteral("Жировой запас") && applied.fatStored;
+                pirateUsed = pirateUsed ||
+                    (name == QStringLiteral("Пиратство") && applied.lastUsedRound == game.round_);
+                stompUsed = stompUsed ||
+                    (name == QStringLiteral("Топотун") && applied.lastUsedTurn == game.feeding_turn_);
+                sleptLastRound = sleptLastRound ||
+                    (name == QStringLiteral("Спячка") && applied.lastUsedRound == game.round_ - 1);
+            }
+            encoded.features[0] = animal.food / 5.0f;
+            encoded.features[1] = game.animalNeed(animal) / 5.0f;
+            encoded.features[2] = animal.lightFood / 5.0f;
+            encoded.features[3] = static_cast<float>(animal.sleeping);
+            encoded.features[4] = static_cast<float>(animal.poisoned);
+            encoded.features[5] = static_cast<float>(animal.predatorUsed);
+            encoded.features[6] = static_cast<float>(animal.traits.size()) / 10.0f;
+            encoded.features[7] = stored / 5.0f;
+            encoded.features[8] = static_cast<float>(pirateUsed);
+            encoded.features[9] = static_cast<float>(stompUsed);
+            encoded.features[10] = static_cast<float>(sleptLastRound);
+            encoded.features[11] = static_cast<float>(game.isFed(animal));
+            observation.animals.push_back(encoded);
         }
     }
-    return best;
+    for (const auto& card : game.players_[static_cast<std::size_t>(player)].hand)
+        observation.hand.push_back({{graphTraitId(card.trait), graphTraitId(card.secondaryTrait)}});
+    for (const auto& pair : game.pairs_) {
+        const auto first = animalIndices.find(pair.firstId);
+        const auto second = animalIndices.find(pair.secondId);
+        if (first != animalIndices.end() && second != animalIndices.end())
+            observation.edges.push_back({first->second, second->second, graphTraitId(pair.name())});
+    }
+    std::vector<evolution_graph::Action> candidates;
+    candidates.reserve(actions.size());
+    for (const Action& action : actions) {
+        const bool cardAction = action.kind == Animal || action.kind == Trait || action.kind == Pair;
+        const int card = cardAction && action.card >= 0 &&
+            action.card < static_cast<int>(observation.hand.size()) ? action.card : -1;
+        const auto first = animalIndices.find(action.first);
+        const auto second = animalIndices.find(action.second);
+        candidates.push_back({
+            static_cast<int>(action.kind), graphTraitId(action.trait), card,
+            first == animalIndices.end() ? -1 : first->second,
+            second == animalIndices.end() ? -1 : second->second,
+            action.amount / 5.0f, static_cast<float>(action.property)
+        });
+    }
+    return evolution_graph::score(observation, candidates);
+}
+
+int EvolutionBot::choose(const EvolutionGame& game, int player, const std::vector<Action>& actions)
+{
+    const auto scores = graphScores(game, player, actions);
+    if (scores.empty())
+        return -1;
+    return static_cast<int>(std::max_element(scores.begin(), scores.end()) - scores.begin());
 }
 
 bool EvolutionBot::apply(EvolutionGame& game, const Action& a)

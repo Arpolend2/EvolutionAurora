@@ -33,6 +33,7 @@ ApplicationWindow {
     function startBotPlayback() {
         var current = pageStack.currentPage
         if (botActionCurrent || botActionQueue.length === 0 || !current ||
+                current.defenseDiceActive ||
                 current.objectName !== "gamePage")
             return
         botActionCurrent = botActionQueue[0]
@@ -274,7 +275,34 @@ ApplicationWindow {
         Page {
             id: page
             objectName: "gamePage"
-            property var playerData: app.botActionCurrent ? app.botActionCurrent.beforePlayers : game.players
+            property var playerData: defenseDice.active ? defenseDice.beforePlayers :
+                                     app.botActionCurrent ? app.botActionCurrent.beforePlayers : game.players
+            readonly property bool defenseDiceActive: defenseDice.active
+            property int lastHumanPerspective: -1
+            readonly property int humanPerspectiveCandidate: {
+                if (defenseActive && isHumanPlayer(game.defense.ownerIndex))
+                    return game.defense.ownerIndex
+                if (!defenseDice.active && !app.botActionCurrent && app.botActionQueue.length === 0 &&
+                        isHumanPlayer(game.activePlayer))
+                    return game.activePlayer
+                return -1
+            }
+            onHumanPerspectiveCandidateChanged: {
+                if (humanPerspectiveCandidate >= 0)
+                    lastHumanPerspective = humanPerspectiveCandidate
+            }
+            readonly property int displayedActivePlayer: {
+                if (defenseDice.active)
+                    return defenseDice.beforeViewedPlayer
+                if (humanPerspectiveCandidate >= 0)
+                    return humanPerspectiveCandidate
+                if (isHumanPlayer(lastHumanPerspective))
+                    return lastHumanPerspective
+                for (var i = 0; i < playerData.length; ++i)
+                    if (!playerData[i].bot)
+                        return playerData[i].index
+                return game.activePlayer
+            }
             property real gap: Math.max(4, Math.min(Theme.paddingSmall, width * 0.012))
             property real unit: Math.max(11, Math.min(Theme.fontSizeExtraSmall, width * 0.024))
             property bool landscape: width > height
@@ -305,6 +333,10 @@ ApplicationWindow {
             property var piracyTarget: null
             property var fatAnimal: null
             property bool defenseConfirmed: false
+            property string defenseChoice: ""
+            readonly property bool defensePending: game.defense && game.defense.target !== undefined
+            readonly property bool defenseActive: defensePending && !defenseDice.active && !app.botActionCurrent &&
+                                                  app.botActionQueue.length === 0
             property bool singleHuman: {
                 var humans = 0
                 for (var i = 0; i < playerData.length; ++i)
@@ -312,6 +344,18 @@ ApplicationWindow {
                 return humans === 1
             }
             readonly property bool defenseReady: singleHuman || defenseConfirmed
+            onDefenseActiveChanged: {
+                if (defenseActive) {
+                    if (!defenseDice.finishing)
+                        defenseConfirmed = false
+                    defenseChoice = ""
+                    inspectedAnimal = null
+                    selectedAttacker = -1
+                    selectedPirate = -1
+                    piracyTarget = null
+                    fatAnimal = null
+                }
+            }
             Component.onCompleted: botPlaybackSchedule.restart()
             Connections {
                 target: app
@@ -322,6 +366,12 @@ ApplicationWindow {
             }
             function startBotAnimation() {
                 botAnimationStart.restart()
+            }
+            function isHumanPlayer(index) {
+                for (var i = 0; i < playerData.length; ++i)
+                    if (playerData[i].index === index)
+                        return !playerData[i].bot
+                return false
             }
             function seatForPlayer(index) {
                 for (var i = 0; i < seatsRepeater.count; ++i) {
@@ -447,7 +497,7 @@ ApplicationWindow {
                 moveFood(x, y)
                 var target = animalAt(foodX, foodY)
                 draggingFood = false
-                if (game.phase === "feeding" && target >= 0) {
+                if (game.phase === "feeding" && !defensePending && target >= 0) {
                     var before = game.foodSupply
                     game.feedAnimal(target)
                     if (game.foodSupply === before && game.phase === "feeding") {
@@ -476,7 +526,18 @@ ApplicationWindow {
             }
 
             function inspectOrAttack(animal) {
-                if (selectedPirate >= 0) {
+                if (defensePending) {
+                    if (!defenseActive || !defenseReady)
+                        return
+                    if (defenseChoice === "mimic") {
+                        if (isMimicTarget(animal.id)) {
+                            defenseChoice = ""
+                            resolveChosenDefense("mimic", animal.id)
+                        }
+                    } else if (animal.id === game.defense.target) {
+                        inspectedAnimal = animal
+                    }
+                } else if (selectedPirate >= 0) {
                     piracyTarget = animal
                 } else if (selectedAttacker >= 0)
                     performAttack(selectedAttacker, animal.id)
@@ -484,8 +545,71 @@ ApplicationWindow {
                     inspectedAnimal = animal
             }
 
+            function isMimicTarget(id) {
+                var alternatives = game.defense.alternatives || []
+                for (var i = 0; i < alternatives.length; ++i)
+                    if (alternatives[i].id === id)
+                        return true
+                return false
+            }
+
+            function defenseTraitUsable(animal, trait) {
+                if (!defenseActive || !defenseReady || !animal || animal.id !== game.defense.target)
+                    return false
+                if (defenseChoice === "tail") {
+                    var cards = game.defense.cards || []
+                    for (var i = 0; i < cards.length; ++i)
+                        if (cards[i].id === trait.id)
+                            return true
+                    return false
+                }
+                var name = trait.propertyIndex === 1 ? trait.secondaryTrait : trait.trait
+                if (game.defense.fast)
+                    return name === "Быстрое"
+                return (name === "Мимикрия" && (game.defense.alternatives || []).length > 0) ||
+                       (name === "Отбрасывание хвоста" && (game.defense.cards || []).length > 0)
+            }
+
+            function traitUsable(animal, trait) {
+                return defensePending ? defenseTraitUsable(animal, trait) : trait.usable === true
+            }
+
+            function defenseTraitIds(animal) {
+                var ids = []
+                if (animal && animal.traits)
+                    for (var i = 0; i < animal.traits.length; ++i)
+                        if (defenseTraitUsable(animal, animal.traits[i]))
+                            ids.push(animal.traits[i].id)
+                return ids
+            }
+
+            function resolveChosenDefense(action, choice) {
+                if (!game.resolveDefense(action, choice)) {
+                    dropNotice = game.status
+                    dropFeedback.restart()
+                }
+            }
+
             function activateAnimalTrait(animal, trait) {
                 var name = trait.propertyIndex === 1 ? trait.secondaryTrait : trait.trait
+                if (defensePending) {
+                    if (!defenseTraitUsable(animal, trait))
+                        return
+                    if (defenseChoice === "tail") {
+                        defenseChoice = ""
+                        inspectedAnimal = null
+                        resolveChosenDefense("tail", trait.id)
+                    } else if (name === "Быстрое") {
+                        inspectedAnimal = null
+                        defenseDice.startRoll()
+                    } else if (name === "Мимикрия") {
+                        defenseChoice = "mimic"
+                        inspectedAnimal = null
+                    } else if (name === "Отбрасывание хвоста") {
+                        defenseChoice = "tail"
+                    }
+                    return
+                }
                 if (name === "Пиратство") {
                     selectedPirate = animal.id
                     inspectedAnimal = null
@@ -716,7 +840,7 @@ ApplicationWindow {
                             }
                             property int relativeSeat: {
                                 var count = game.playerCount
-                                var relative = (player.index - game.activePlayer + count) % count
+                                var relative = (player.index - page.displayedActivePlayer + count) % count
                                 if (count === 2)
                                     return relative === 0 ? 2 : 0
                                 if (count === 3)
@@ -823,7 +947,14 @@ ApplicationWindow {
                                                 height: cardHeight + stackTraits.length * traitStep
                                                 rotation: zone.cardRotation
                                                 animal: animalSlot.animal
-                                                attackDragEnabled: game.phase === "feeding" && zone.player.index === game.activePlayer
+                                                attackerHighlighted: defenseDice.active ? animal.id === defenseDice.attacker :
+                                                                     page.defenseActive && animal.id === game.defense.attacker
+                                                defenseTargetHighlighted: defenseDice.active ? animal.id === defenseDice.target :
+                                                    page.defenseActive && (animal.id === game.defense.target ||
+                                                     (page.defenseChoice === "mimic" && page.isMimicTarget(animal.id)))
+                                                highlightedTraitIds: page.defenseTraitIds(animal)
+                                                attackDragEnabled: game.phase === "feeding" && !page.defensePending &&
+                                                                   zone.player.index === game.activePlayer
                                                 onClicked: page.inspectOrAttack(animal)
                                                 onDragStarted: { page.attackAnimal = animal; page.moveAttack(x, y) }
                                                 onDragMoved: page.moveAttack(x, y)
@@ -863,6 +994,10 @@ ApplicationWindow {
                                             width: animalsView.cardWidth
                                             height: animalsView.cardHeight
                                             card: modelData
+                                            selected: page.defenseChoice === "tail" &&
+                                                      firstAnimal && secondAnimal &&
+                                                      (page.defenseTraitIds(firstAnimal.animal).indexOf(modelData.id) >= 0 ||
+                                                       page.defenseTraitIds(secondAnimal.animal).indexOf(modelData.id) >= 0)
                                             rotation: zone.cardRotation + (modelData.propertyIndex === 1 ? 180 : 0)
                                             symbiosisPointsRight: page.pointsRightOnCard(rotation,
                                                                                          pairLink.firstCenter,
@@ -908,7 +1043,7 @@ ApplicationWindow {
                             startContentX = hit.view.contentX
                             startContentY = hit.view.contentY
                             moved = false
-                            attacking = game.phase === "feeding" && hit.owner === game.activePlayer
+                            attacking = game.phase === "feeding" && !page.defensePending && hit.owner === game.activePlayer
                         }
                         onPositionChanged: {
                             if (!pressed || !hit)
@@ -972,10 +1107,13 @@ ApplicationWindow {
                         anchors.fill: parent
                         anchors.margins: page.gap
                         contentHeight: sidebarContent.height
-                        contentWidth: sidebarContent.width
-                        flickableDirection: page.landscape && game.phase === "feeding"
-                                            ? Flickable.HorizontalAndVerticalFlick
-                                            : Flickable.VerticalFlick
+                        contentWidth: width
+                        flickableDirection: Flickable.VerticalFlick
+                        onContentHeightChanged: {
+                            if (page.landscape && game.phase === "feeding" && !page.draggingFood &&
+                                    !moving && !flicking)
+                                contentY = Math.max(0, contentHeight - height)
+                        }
                         clip: true
                         property real cardHeight: Math.max(100, Math.min(page.height * 0.40, width * 1.35))
                         property real cardWidth: cardHeight * 612 / 923
@@ -991,7 +1129,8 @@ ApplicationWindow {
                             MenuItem {
                                 objectName: "finishTurn"
                                 visible: game.phase === "development" || game.phase === "feeding"
-                                enabled: game.phase !== "feeding" || game.feedingActionDone || game.foodSupply <= 0 || !game.activePlayerHungry
+                                enabled: !page.defensePending &&
+                                         (game.phase !== "feeding" || game.feedingActionDone || game.foodSupply <= 0 || !game.activePlayerHungry)
                                 text: game.phase === "feeding" && game.feedingActionDone ? app.tr("Завершить ход", "End turn") : app.tr("Пас", "Pass")
                                 onClicked: {
                                     app.selectedCardIndex = -1
@@ -1017,8 +1156,7 @@ ApplicationWindow {
                         }
                         Column {
                             id: sidebarContent
-                            width: page.landscape && game.phase === "feeding"
-                                   ? Math.max(handView.width, foodGrid.implicitWidth) : handView.width
+                            width: handView.width
                             spacing: page.gap
                             Item {
                                 id: menuSpace
@@ -1033,6 +1171,40 @@ ApplicationWindow {
                                 color: app.lightTheme ? "#9b271c" : "#ff9d8b"
                                 font.pixelSize: page.unit
                                 wrapMode: Text.Wrap
+                            }
+                            Rectangle {
+                                objectName: "defenseNotice"
+                                visible: page.defenseActive && page.defenseReady
+                                width: parent.width
+                                height: visible ? defenseNoticeContent.height + page.gap * 2 : 0
+                                radius: page.gap
+                                color: app.lightTheme ? "#e2eee2" : "#202820"
+                                Column {
+                                    id: defenseNoticeContent
+                                    width: parent.width - page.gap * 2
+                                    x: page.gap
+                                    y: page.gap
+                                    spacing: page.gap
+                                    Text {
+                                        objectName: "defenseNoticeText"
+                                        width: parent.width
+                                        color: app.lightTheme ? "#102816" : "white"
+                                        font.pixelSize: page.unit
+                                        wrapMode: Text.Wrap
+                                        text: page.defenseChoice === "mimic"
+                                              ? app.tr("Выберите подсвеченное животное для мимикрии.", "Select a highlighted animal for mimicry.")
+                                              : page.defenseChoice === "tail"
+                                                ? app.tr("Выберите свойство, которое хотите сбросить.", "Select a trait to discard.")
+                                                : app.tr("На животное напали. Нажмите на него и выберите защитное свойство.", "An animal is under attack. Tap it and select a defensive trait.")
+                                    }
+                                    Button {
+                                        objectName: "defenseCancel"
+                                        width: parent.width
+                                        visible: page.defenseReady && page.defenseChoice === "mimic"
+                                        text: app.tr("Отменить выбор", "Cancel selection")
+                                        onClicked: page.defenseChoice = ""
+                                    }
+                                }
                             }
                             Grid {
                                 id: handGrid
@@ -1061,28 +1233,32 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            Grid {
+                            Item {
                                 id: foodGrid
                                 objectName: "foodTokens"
-                                visible: game.phase === "feeding"
-                                width: page.landscape ? implicitWidth : parent.width
-                                height: visible ? implicitHeight : 0
+                                visible: game.phase === "feeding" && !page.defensePending
+                                width: parent.width
+                                height: visible ? (page.landscape ? Math.max(implicitHeight, availableHeight) : implicitHeight) : 0
                                 property real tokenSize: Math.max(24, Math.min(42, handView.width / 4))
-                                flow: page.landscape ? Grid.TopToBottom : Grid.LeftToRight
-                                rows: page.landscape
-                                      ? Math.max(1, Math.floor((handView.height - menuSpace.height -
-                                          (persistenceMessage.visible ? persistenceMessage.height + page.gap : 0)) /
-                                          (tokenSize + page.gap)))
-                                      : -1
-                                columns: page.landscape ? -1
-                                         : Math.max(1, Math.floor((width + page.gap) / (tokenSize + page.gap)))
-                                spacing: page.gap
+                                property int availableColumns: Math.max(1, Math.floor((width + page.gap) / (tokenSize + page.gap)))
+                                property real availableHeight: Math.max(0, handView.height - menuSpace.height - page.gap -
+                                    (persistenceMessage.visible ? persistenceMessage.height + page.gap : 0))
+                                property int rows: page.landscape
+                                                   ? Math.max(1, Math.floor((availableHeight + page.gap) / (tokenSize + page.gap)),
+                                                              Math.ceil(game.foodSupply / availableColumns))
+                                                   : Math.ceil(game.foodSupply / availableColumns)
+                                property int usedRows: page.landscape ? Math.min(rows, game.foodSupply) : rows
+                                implicitHeight: Math.max(0, usedRows * (tokenSize + page.gap) - page.gap)
                                 Repeater {
                                     model: game.phase === "feeding" ? game.foodSupply : 0
                                     delegate: Rectangle {
                                         objectName: "foodToken" + index
-                                        width: parent.tokenSize
+                                        width: foodGrid.tokenSize
                                         height: width
+                                        x: (page.landscape ? Math.floor(index / foodGrid.rows) : index % foodGrid.availableColumns) *
+                                           (width + page.gap)
+                                        y: page.landscape ? foodGrid.height - height - (index % foodGrid.rows) * (height + page.gap) :
+                                                           Math.floor(index / foodGrid.availableColumns) * (height + page.gap)
                                         radius: width / 2
                                         color: "#e4f6e8"
                                         border.color: "#647d68"
@@ -1310,6 +1486,128 @@ ApplicationWindow {
                     }
                 }
 
+                Item {
+                    id: defenseDice
+                    objectName: "defenseDice"
+                    anchors.fill: parent
+                    z: 14
+                    visible: active
+                    property bool active: false
+                    property bool rolling: false
+                    property bool finishing: false
+                    property int face: 1
+                    property int result: 0
+                    property int attacker: -1
+                    property int target: -1
+                    property int beforeViewedPlayer: -1
+                    property var beforePlayers: []
+                    function startRoll() {
+                        beforePlayers = game.players
+                        beforeViewedPlayer = page.displayedActivePlayer
+                        attacker = game.defense.attacker
+                        target = game.defense.target
+                        active = true
+                        result = game.rollFastDefense()
+                        if (result < 1 || result > 6) {
+                            active = false
+                            page.dropNotice = game.status
+                            dropFeedback.restart()
+                            botPlaybackSchedule.restart()
+                            return
+                        }
+                        defenseDiceAnimation.start()
+                    }
+                    MouseArea { anchors.fill: parent }
+                    Item {
+                        id: defenseDieMotion
+                        property point center: boardViewport.mapToItem(defenseDice, boardViewport.width / 2, boardViewport.height / 2)
+                        x: center.x - width / 2
+                        y: center.y - height / 2
+                        width: Math.min(100, defenseDice.width * 0.17, defenseDice.height * 0.19)
+                        height: width
+                        Rectangle {
+                            id: defenseDie
+                            objectName: "defenseDie"
+                            property int value: defenseDice.rolling ? defenseDice.face : defenseDice.result
+                            anchors.fill: parent
+                            radius: width * 0.17
+                            rotation: defenseDice.rolling ? defenseDieMotion.rotation * 1.1 : 0
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: app.lightTheme ? "#def4e3" : "#123d23" }
+                                GradientStop { position: 1; color: app.lightTheme ? "#b6dfc0" : "#001409" }
+                            }
+                            border.color: "#72b885"
+                            border.width: 1
+                            Repeater {
+                                model: 9
+                                delegate: Item {
+                                    property int dieValue: defenseDie.value
+                                    visible: (index === 4 && (dieValue === 1 || dieValue === 3 || dieValue === 5)) ||
+                                             ((index === 0 || index === 8) && dieValue >= 2) ||
+                                             ((index === 2 || index === 6) && dieValue >= 4) ||
+                                             ((index === 3 || index === 5) && dieValue === 6)
+                                    width: defenseDie.width * 0.14
+                                    height: width
+                                    x: defenseDie.width * (0.25 + (index % 3) * 0.25) - width / 2
+                                    y: defenseDie.height * (0.25 + Math.floor(index / 3) * 0.25) - height / 2
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: parent.width * 2.5
+                                        height: width
+                                        radius: width / 2
+                                        color: app.lightTheme ? "#20206130" : "#20a8ffba"
+                                    }
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: parent.width * 1.6
+                                        height: width
+                                        radius: width / 2
+                                        color: app.lightTheme ? "#65347c43" : "#65bcffca"
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: width / 2
+                                        color: app.lightTheme ? "#163d20" : "#e1ffe8"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Timer {
+                        interval: 75
+                        repeat: true
+                        running: defenseDice.rolling
+                        onTriggered: defenseDice.face = 1 + Math.floor(Math.random() * 6)
+                    }
+                    SequentialAnimation {
+                        id: defenseDiceAnimation
+                        ScriptAction { script: defenseDice.rolling = true }
+                        ParallelAnimation {
+                            SequentialAnimation {
+                                NumberAnimation { target: defenseDieMotion; property: "rotation"; to: 24; duration: 250; easing.type: Easing.OutQuad }
+                                NumberAnimation { target: defenseDieMotion; property: "rotation"; to: -18; duration: 450; easing.type: Easing.InOutQuad }
+                                NumberAnimation { target: defenseDieMotion; property: "rotation"; to: 9; duration: 350; easing.type: Easing.InOutQuad }
+                                NumberAnimation { target: defenseDieMotion; property: "rotation"; to: 0; duration: 350; easing.type: Easing.OutBounce }
+                            }
+                            SequentialAnimation {
+                                NumberAnimation { target: defenseDieMotion; property: "scale"; to: 1.18; duration: 450; easing.type: Easing.OutQuad }
+                                NumberAnimation { target: defenseDieMotion; property: "scale"; to: 0.92; duration: 450; easing.type: Easing.InOutQuad }
+                                NumberAnimation { target: defenseDieMotion; property: "scale"; to: 1; duration: 500; easing.type: Easing.OutBounce }
+                            }
+                        }
+                        ScriptAction { script: defenseDice.rolling = false }
+                        PauseAnimation { duration: 1000 }
+                        ScriptAction {
+                            script: {
+                                defenseDice.finishing = true
+                                defenseDice.active = false
+                                defenseDice.finishing = false
+                                botPlaybackSchedule.restart()
+                            }
+                        }
+                    }
+                }
+
                 Rectangle {
                     id: diceOverlay
                     objectName: "diceOverlay"
@@ -1454,78 +1752,6 @@ ApplicationWindow {
                 }
 
                 Rectangle {
-                    objectName: "defenseOverlay"
-                    anchors.fill: parent
-                    visible: !app.botActionCurrent && game.defense && game.defense.target !== undefined
-                    onVisibleChanged: if (visible) page.defenseConfirmed = false
-                    color: app.lightTheme ? "#f2edf5ed" : "#f21b2520"
-                    z: 11
-                    SilicaFlickable {
-                        anchors.fill: parent
-                        contentHeight: defenseColumn.height + page.gap * 4
-                        clip: true
-                        Column {
-                            id: defenseColumn
-                            width: Math.min(parent.width * 0.9, Theme.dp(550))
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            spacing: page.gap
-                            Text {
-                                width: parent.width
-                                text: page.defenseReady
-                                      ? app.tr("Защита животного ", "Defend animal ") + game.defense.target
-                                      : app.tr("Передайте устройство: ", "Pass the device to: ") + app.playerName(game.defense.owner)
-                                horizontalAlignment: Text.AlignHCenter
-                                color: app.lightTheme ? "#102816" : "white"
-                                font.pixelSize: page.unit * 1.3
-                                wrapMode: Text.Wrap
-                            }
-                            Button {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: parent.width
-                                visible: !page.defenseReady
-                                text: app.tr("Продолжить", "Continue")
-                                onClicked: page.defenseConfirmed = true
-                            }
-                            Button {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: parent.width
-                                visible: page.defenseReady && game.defense.fast === true
-                                text: app.tr("Быстрое: бросить кубик", "Fast: roll a die")
-                                onClicked: game.resolveDefense("fast", -1)
-                            }
-                            Repeater {
-                                model: page.defenseReady && !game.defense.fast && game.defense.alternatives
-                                       ? game.defense.alternatives : []
-                                delegate: Button {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: defenseColumn.width
-                                    text: app.tr("Мимикрия → животное ", "Mimicry → animal ") + modelData.id
-                                    onClicked: game.resolveDefense("mimic", modelData.id)
-                                }
-                            }
-                            Repeater {
-                                model: page.defenseReady && !game.defense.fast && game.defense.cards ? game.defense.cards : []
-                                delegate: Button {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    width: defenseColumn.width
-                                    text: app.tr("Отбросить: ", "Discard: ") + app.traitName(modelData.name)
-                                    onClicked: game.resolveDefense("tail", modelData.id)
-                                }
-                            }
-                            Button {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: parent.width
-                                visible: page.defenseReady && !game.defense.fast &&
-                                         game.defense.alternatives !== undefined &&
-                                         game.defense.alternatives.length === 0
-                                text: app.tr("Не отбрасывать свойство", "Do not discard a trait")
-                                onClicked: game.resolveDefense("accept", -1)
-                            }
-                        }
-                        VerticalScrollDecorator {}
-                    }
-                }
-                Rectangle {
                     objectName: "piracyOverlay"
                     anchors.fill: parent
                     visible: page.piracyTarget !== null
@@ -1621,7 +1847,14 @@ ApplicationWindow {
                     visible: page.inspectedAnimal !== null
                     color: app.lightTheme ? "#bbffffff" : "#bb000000"
                     z: 9
-                    MouseArea { anchors.fill: parent; onClicked: page.inspectedAnimal = null }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            page.inspectedAnimal = null
+                            if (page.defenseChoice === "tail")
+                                page.defenseChoice = ""
+                        }
+                    }
                     Rectangle {
                         anchors.centerIn: parent
                         width: Math.min(parent.width * 0.9, Theme.dp(600))
@@ -1629,6 +1862,7 @@ ApplicationWindow {
                         radius: page.gap
                         color: app.lightTheme ? "#e2eee2" : "#202820"
                         SilicaFlickable {
+                            objectName: "traitDetailScroll"
                             anchors.fill: parent
                             anchors.margins: page.gap * 2
                             contentHeight: traitColumn.height
@@ -1639,7 +1873,9 @@ ApplicationWindow {
                                 spacing: page.gap * 2
                                 Text {
                                     width: parent.width
-                                    text: app.tr("Свойства животного", "Animal traits")
+                                    text: page.defenseChoice === "tail"
+                                          ? app.tr("Выберите свойство для сброса", "Select a trait to discard")
+                                          : app.tr("Свойства животного", "Animal traits")
                                     color: app.lightTheme ? "#102816" : "white"
                                     font.bold: true
                                     font.pixelSize: page.unit * 1.3
@@ -1674,11 +1910,11 @@ ApplicationWindow {
                                                 height: width * 923 / 612
                                                 card: modelData
                                                 rotation: modelData.propertyIndex === 1 ? 180 : 0
-                                                selected: modelData.usable === true
+                                                selected: page.traitUsable(page.inspectedAnimal, modelData)
                                                 interactive: false
                                                 Rectangle {
                                                     anchors.fill: parent
-                                                    visible: modelData.usable === true
+                                                    visible: page.traitUsable(page.inspectedAnimal, modelData)
                                                     color: "transparent"
                                                     radius: width * 0.05
                                                     border.width: 3
@@ -1687,7 +1923,7 @@ ApplicationWindow {
                                                 MouseArea {
                                                     objectName: "detailActivation" + index
                                                     anchors.fill: parent
-                                                    enabled: modelData.usable === true
+                                                    enabled: page.traitUsable(page.inspectedAnimal, modelData)
                                                     onClicked: page.activateAnimalTrait(page.inspectedAnimal, modelData)
                                                 }
                                             }
@@ -1707,8 +1943,13 @@ ApplicationWindow {
                                 }
                                 Button {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    text: app.tr("Закрыть", "Close")
-                                    onClicked: page.inspectedAnimal = null
+                                    text: page.defenseChoice === "tail" ? app.tr("Назад", "Back") : app.tr("Закрыть", "Close")
+                                    onClicked: {
+                                        if (page.defenseChoice === "tail")
+                                            page.defenseChoice = ""
+                                        else
+                                            page.inspectedAnimal = null
+                                    }
                                 }
                             }
                             VerticalScrollDecorator {}
@@ -1717,8 +1958,11 @@ ApplicationWindow {
                 }
 
                 Rectangle {
+                    objectName: "transferOverlay"
                     anchors.fill: parent
-                    visible: game.phase === "transfer" && !app.botActionCurrent
+                    visible: !page.defenseDiceActive &&
+                             ((game.phase === "transfer" && !app.botActionCurrent) ||
+                              (page.defenseActive && !page.defenseReady))
                     color: app.lightTheme ? "#f2edf5ed" : "#f21b2520"
                     z: 10
                     Column {
@@ -1726,26 +1970,37 @@ ApplicationWindow {
                         width: Math.min(parent.width * 0.8, Theme.dp(500))
                         spacing: page.gap * 2
                         Text {
+                            objectName: "transferTitle"
                             width: parent.width
                             text: app.tr("Передайте устройство\n", "Pass the device to\n") +
-                                  (game.players[game.activePlayer] ? app.playerName(game.players[game.activePlayer].name) : "")
+                                  (page.defenseActive && !page.defenseReady ? app.playerName(game.defense.owner) :
+                                   game.players[game.activePlayer] ? app.playerName(game.players[game.activePlayer].name) : "")
                             color: app.lightTheme ? "#102816" : "#f3ead5"
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                             font.pixelSize: Math.max(18, page.unit * 1.5)
                         }
                         Text {
+                            objectName: "transferHint"
                             width: parent.width
-                            text: app.tr("Рука откроется после нажатия.", "The hand will appear after you continue.")
+                            text: page.defenseActive && !page.defenseReady
+                                  ? app.tr("Защита станет доступна после нажатия.", "Defense will be available after you continue.")
+                                  : app.tr("Рука откроется после нажатия.", "The hand will appear after you continue.")
                             color: app.lightTheme ? "#36543d" : "#cfc5ac"
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                             font.pixelSize: page.unit
                         }
                         Button {
+                            objectName: "transferContinue"
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: app.tr("Продолжить", "Continue")
-                            onClicked: game.acknowledgeTransfer()
+                            onClicked: {
+                                if (page.defenseActive && !page.defenseReady)
+                                    page.defenseConfirmed = true
+                                else
+                                    game.acknowledgeTransfer()
+                            }
                         }
                     }
                 }

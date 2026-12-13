@@ -98,7 +98,7 @@ void EvolutionGame::writeState(QDataStream& out) const
         out << quint32(list.size());
         for (const Card& c : list) card(c);
     };
-    out << quint32(0x45564f31) << quint32(1);
+    out << quint32(0x45564f31) << quint32(2);
     out << phase_ << resumePhase_ << status_ << food_roll_ << testLog_;
     out << active_player_ << first_player_ << food_supply_ << round_ << next_card_id_
         << next_animal_id_ << feeding_turn_ << transfer_pending_ << final_round_
@@ -131,13 +131,14 @@ void EvolutionGame::writeState(QDataStream& out) const
     out << quint32(food_events_.size());
     for (const FoodEvent& event : food_events_)
         out << event.animalId << event.fromSupply;
+    out << human_took_supply_food_;
 }
 
 bool EvolutionGame::readState(QDataStream& in)
 {
     quint32 magic = 0, version = 0;
     in >> magic >> version;
-    if (magic != 0x45564f31 || version != 1)
+    if (magic != 0x45564f31 || (version != 1 && version != 2))
         return false;
     auto count = [&in](quint32 max) {
         quint32 value = 0;
@@ -183,6 +184,12 @@ bool EvolutionGame::readState(QDataStream& in)
     food_events_.resize(count(1000));
     for (FoodEvent& event : food_events_)
         in >> event.animalId >> event.fromSupply;
+    if (version >= 2)
+        in >> human_took_supply_food_;
+    else
+        // Older saves cannot distinguish feeding from other completed actions.
+        human_took_supply_food_ = phase_ == QStringLiteral("feeding") &&
+            feeding_action_done_ && isHumanTurn();
     const bool menu = phase_ == QStringLiteral("menu");
     const bool validPhase = menu || phase_ == QStringLiteral("development") || phase_ == QStringLiteral("roll") ||
                             phase_ == QStringLiteral("feeding") || phase_ == QStringLiteral("transfer") ||
@@ -433,8 +440,10 @@ QVariantMap EvolutionGame::defense() const
         return result;
     const Animal& attacker = players_[static_cast<std::size_t>(attackerOwner)].animals[static_cast<std::size_t>(attackerIndex)];
     const Animal& target = players_[static_cast<std::size_t>(targetOwner)].animals[static_cast<std::size_t>(targetIndex)];
+    result.insert(QStringLiteral("attacker"), attacker.id);
     result.insert(QStringLiteral("target"), target.id);
     result.insert(QStringLiteral("owner"), players_[static_cast<std::size_t>(targetOwner)].name);
+    result.insert(QStringLiteral("ownerIndex"), targetOwner);
     result.insert(QStringLiteral("fast"), hasTrait(target, QStringLiteral("Быстрое")) && !defense_fast_used_);
     QVariantList alternatives;
     const auto mimic = std::find_if(target.traits.begin(), target.traits.end(),
@@ -558,11 +567,15 @@ bool EvolutionGame::resolvePair(int cardId, int sourceId)
     return false;
 }
 
-void EvolutionGame::finishFeedingAction()
+void EvolutionGame::finishFeedingAction(bool endTurn)
 {
     feeding_action_done_ = true;
     feeding_turn_changed_ = true;
     processPairEffects();
+    if (endTurn) {
+        endFeedingTurn();
+        return;
+    }
     if (!bot_acting_ && phase_ == QStringLiteral("feeding") &&
         players_[static_cast<std::size_t>(active_player_)].bot)
         playBotFeeding();
@@ -650,6 +663,7 @@ bool EvolutionGame::startGame(int playerCountValue, int botCount)
     defense_attacker_ = -1;
     defense_target_ = -1;
     feeding_action_done_ = false;
+    human_took_supply_food_ = false;
     feeding_turn_changed_ = false;
     consecutive_passes_ = 0;
     bot_acting_ = false;
@@ -863,6 +877,8 @@ void EvolutionGame::feedAnimal(int animalId)
     }
 
     --food_supply_;
+    if (isHumanTurn())
+        human_took_supply_food_ = true;
     giveFood(animalId, true, true);
     appendLog(QStringLiteral("%1 накормил животное %2. Осталось еды: %3.")
               .arg(player.name).arg(animalId).arg(food_supply_));
@@ -940,6 +956,17 @@ void EvolutionGame::continueAttack()
 
 bool EvolutionGame::resolveDefense(const QString& action, int choice)
 {
+    return resolveDefenseAction(action, choice, nullptr);
+}
+
+int EvolutionGame::rollFastDefense()
+{
+    int rolled = 0;
+    return resolveDefenseAction(QStringLiteral("fast"), -1, &rolled) ? rolled : 0;
+}
+
+bool EvolutionGame::resolveDefenseAction(const QString& action, int choice, int* rolled)
+{
     const QVariantMap options = defense();
     if (options.isEmpty())
         return false;
@@ -954,6 +981,8 @@ bool EvolutionGame::resolveDefense(const QString& action, int choice)
         std::mt19937 generator(randomDevice());
         std::uniform_int_distribution<int> die(1, 6);
         const int roll = die(generator);
+        if (rolled)
+            *rolled = roll;
         appendLog(QStringLiteral("Быстрое животное %1: бросок %2.").arg(defense_target_).arg(roll));
         if (roll >= 4) {
             if (defense_redirected_) {
@@ -963,7 +992,7 @@ bool EvolutionGame::resolveDefense(const QString& action, int choice)
             } else {
                 defense_attacker_ = -1;
                 defense_target_ = -1;
-                finishFeedingAction();
+                finishFeedingAction(true);
             }
         } else {
             continueAttack();
@@ -1056,11 +1085,15 @@ void EvolutionGame::finishAttack(bool eaten, int discardedCard)
     appendLog(eaten
         ? QStringLiteral("Животное %1 съело животное %2.").arg(attackerId).arg(targetId)
         : QStringLiteral("Животное %1 отбросило свойство и спаслось.").arg(targetId));
-    finishFeedingAction();
+    finishFeedingAction(true);
 }
 
 bool EvolutionGame::activateTrait(int animalId, int cardId)
 {
+    if (human_took_supply_food_ && isHumanTurn()) {
+        setStatus(QStringLiteral("Свойства можно применять только до взятия еды из кормовой базы."));
+        return false;
+    }
     int owner = -1;
     const int index = findAnimal(animalId, &owner);
     if (index < 0 || owner != active_player_ || phase_ != QStringLiteral("feeding") ||
@@ -1134,6 +1167,10 @@ bool EvolutionGame::useFat(int animalId, int count)
 
 bool EvolutionGame::stealFood(int animalId, int targetId, bool lightFood)
 {
+    if (human_took_supply_food_ && isHumanTurn()) {
+        setStatus(QStringLiteral("Свойства можно применять только до взятия еды из кормовой базы."));
+        return false;
+    }
     int owner = -1;
     int targetOwner = -1;
     const int index = findAnimal(animalId, &owner);
@@ -1181,9 +1218,15 @@ void EvolutionGame::passFeeding()
         return;
     }
 
+    endFeedingTurn();
+}
+
+void EvolutionGame::endFeedingTurn()
+{
     consecutive_passes_ = feeding_turn_changed_ ? 0 : consecutive_passes_ + 1;
-    appendLog(QStringLiteral("%1 пропустил кормление.")
-              .arg(players_[static_cast<std::size_t>(active_player_)].name));
+    appendLog(feeding_turn_changed_
+              ? QStringLiteral("%1 завершил ход питания.").arg(players_[static_cast<std::size_t>(active_player_)].name)
+              : QStringLiteral("%1 пропустил кормление.").arg(players_[static_cast<std::size_t>(active_player_)].name));
     advanceFeeding();
 }
 
@@ -1198,6 +1241,7 @@ void EvolutionGame::nextRound()
     final_round_ = deck_.empty();
     consecutive_passes_ = 0;
     feeding_action_done_ = false;
+    human_took_supply_food_ = false;
     feeding_turn_changed_ = false;
     food_supply_ = 0;
     food_roll_.clear();
@@ -1432,6 +1476,7 @@ void EvolutionGame::beginFeeding()
     phase_ = QStringLiteral("roll");
     consecutive_passes_ = 0;
     feeding_action_done_ = false;
+    human_took_supply_food_ = false;
     feeding_turn_changed_ = false;
     ++feeding_turn_;
     active_player_ = first_player_;
@@ -1488,12 +1533,14 @@ void EvolutionGame::advanceFeeding()
         return;
     }
 
+    const int previousPlayer = active_player_;
     for (int step = 1; step <= playerCount(); ++step) {
-        const int candidate = (active_player_ + step) % playerCount();
+        const int candidate = (previousPlayer + step) % playerCount();
         Player& player = players_[static_cast<std::size_t>(candidate)];
         active_player_ = candidate;
         ++feeding_turn_;
         feeding_action_done_ = false;
+        human_took_supply_food_ = false;
         feeding_turn_changed_ = false;
         if (player.bot) {
             playBotFeeding();
@@ -1673,6 +1720,10 @@ void EvolutionGame::playHeuristicFeeding()
                         break;
                 }
             }
+        }
+        if (active_player_ != playerIndex || feeding_turn_ != turn) {
+            bot_acting_ = previousBotActing;
+            return;
         }
         if (!feeding_action_done_ && defense_attacker_ < 0 && food_supply_ > 0) {
             for (int id : animals) {
@@ -1929,6 +1980,7 @@ void EvolutionGame::removePairsForAnimal(int animalId)
 bool EvolutionGame::canActivateTrait(const Animal& animal, const AppliedTrait& trait, int owner) const
 {
     if (owner != active_player_ || phase_ != QStringLiteral("feeding") ||
+        (human_took_supply_food_ && isHumanTurn()) ||
         transfer_pending_ || (!isHumanTurn() && !bot_acting_) || defense_attacker_ >= 0 || !pairOptions().isEmpty())
         return false;
     if (trait.name() == QStringLiteral("Топотун"))

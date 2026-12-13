@@ -113,6 +113,7 @@ int main(int argc, char** argv)
         setup(game);
         game.phase_ = QStringLiteral("development");
         game.players_[0].bot = true;
+        game.heuristic_bots_ = true;
         game.players_[0].hand = {{1, QStringLiteral("Сотрудничество"), QString()}};
         game.players_[1].hand = {{2, QStringLiteral("Быстрое"), QString()}};
         EvolutionGame::Animal first, second;
@@ -324,19 +325,23 @@ int main(int argc, char** argv)
         EvolutionGame::Animal prey;
         prey.id = 2;
         prey.traits = {trait(2, QStringLiteral("Большой"))};
+        EvolutionGame::Animal otherPredator;
+        otherPredator.id = 3;
+        otherPredator.traits = {trait(4, QStringLiteral("Хищник"))};
         game.players_[0].animals.push_back(predator);
-        game.players_[1].animals.push_back(prey);
+        game.players_[1].animals = {prey, otherPredator};
         require(!game.attackAnimal(1, 2), "large prey must be protected");
         require(!game.players_[0].animals[0].predatorUsed, "invalid attack used predator");
         game.players_[1].animals[0].traits = {trait(3, QStringLiteral("Ядовитое"))};
         game.food_supply_ = 0;
         require(game.attackAnimal(1, 2), "legal attack must succeed without food in supply");
-        require(game.players_[1].animals.empty(), "prey survived a successful attack");
+        require(game.players_[1].animals.size() == 1 && game.players_[1].animals[0].id == 3,
+                "prey survived a successful attack");
         const auto& result = game.players_[0].animals[0];
         require(result.food == 2 && result.lightFood == 0, "attack must give two dark food");
         require(result.predatorUsed && result.poisoned, "attack state is incorrect");
-        require(game.phase_ == QStringLiteral("feeding") && game.feedingActionDone(),
-                "predator action must leave time for simultaneous abilities");
+        require(game.phase_ == QStringLiteral("transfer") && game.active_player_ == 1,
+                "predator action must end the attacker's turn");
     }
     {
         EvolutionGame game(nullptr, false);
@@ -655,7 +660,10 @@ int main(int argc, char** argv)
         game.players_[0].animals = {predator};
         game.players_[1].animals = {victim};
         require(game.attackAnimal(1, 2), "attack against tail loss should start");
-        require(game.defense().value(QStringLiteral("cards")).toList().size() == 3,
+        require(game.defense().value(QStringLiteral("attacker")).toInt() == 1 &&
+                game.defense().value(QStringLiteral("target")).toInt() == 2 &&
+                game.defense().value(QStringLiteral("ownerIndex")).toInt() == 1 &&
+                game.defense().value(QStringLiteral("cards")).toList().size() == 3,
                 "defender should select any trait to discard");
         require(game.resolveDefense(QStringLiteral("tail"), 3), "discarding parasite should succeed");
         require(game.players_[1].animals.size() == 1 &&
@@ -665,6 +673,67 @@ int main(int argc, char** argv)
                 "attacker receives one food and is not poisoned by tail loss");
         require(game.players_[1].discard.size() == 1 && game.players_[1].discard[0].id == 3,
                 "tail loss should place the discarded card in the owner's discard");
+    }
+    {
+        EvolutionGame game(nullptr, false);
+        setup(game);
+        game.players_[0].bot = true;
+        game.bot_acting_ = true;
+        EvolutionGame::Animal predator, victim;
+        predator.id = 1;
+        predator.traits = {trait(1, QStringLiteral("Хищник"))};
+        victim.id = 2;
+        game.players_[0].animals = {predator};
+        game.players_[1].animals = {victim};
+        QObject::connect(&game, &EvolutionGame::botAction, &game, [](const QVariantMap&) {});
+        require(game.attackAnimal(1, 2), "bot attack should start");
+        require(game.defense().isEmpty() && game.players_[1].animals.empty(),
+                "an undefended attack must resolve automatically even in the interactive game");
+    }
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        EvolutionGame game(nullptr, false);
+        setup(game);
+        EvolutionGame::Animal predator, victim;
+        predator.id = 1;
+        predator.traits = {trait(1, QStringLiteral("Хищник"))};
+        victim.id = 2;
+        victim.food = 1;
+        victim.traits = {trait(2, QStringLiteral("Быстрое"))};
+        game.players_[0].animals = {predator};
+        game.players_[1].animals = {victim};
+        require(game.rollFastDefense() == 0, "rolling without an attack must fail");
+        require(game.attackAnimal(1, 2), "attack against fast animal should start");
+        const int roll = game.rollFastDefense();
+        require(roll >= 1 && roll <= 6, "fast defense must return the actual die value");
+        require(game.defense().isEmpty() && game.players_[1].animals.empty() == (roll < 4),
+                "the returned die value must agree with the automatically resolved attack");
+    }
+    for (int defenseKind = 0; defenseKind < 3; ++defenseKind) {
+        EvolutionGame game(nullptr, false);
+        setup(game);
+        EvolutionGame::Animal predator, victim, other;
+        predator.id = 1;
+        predator.traits = {trait(1, QStringLiteral("Хищник")), trait(4, QStringLiteral("Топотун"))};
+        victim.id = 2;
+        other.id = 3;
+        if (defenseKind == 1)
+            victim.traits = {trait(2, QStringLiteral("Отбрасывание хвоста"))};
+        else if (defenseKind == 2)
+            victim.traits = {trait(2, QStringLiteral("Быстрое"))};
+        game.players_[0].animals = {predator};
+        game.players_[1].animals = {victim, other};
+        require(game.attackAnimal(1, 2), "predator attack should start");
+        if (defenseKind == 1) {
+            require(game.active_player_ == 0 && !game.defense().isEmpty(),
+                    "the turn must wait while a defense is pending");
+            require(game.resolveDefense(QStringLiteral("tail"), 2), "tail defense should resolve");
+        } else if (defenseKind == 2) {
+            require(game.active_player_ == 0 && !game.defense().isEmpty(),
+                    "the turn must wait for the die roll");
+            require(game.rollFastDefense() >= 1, "fast defense should resolve");
+        }
+        require(game.active_player_ == 1 && game.phase_ == QStringLiteral("transfer"),
+                "predation must end the attacker's turn even when other traits are usable");
     }
     {
         EvolutionGame game(nullptr, false);
@@ -751,21 +820,70 @@ int main(int argc, char** argv)
         game.round_ = 1;
         EvolutionGame::Animal pirate;
         pirate.id = 1;
-        pirate.traits = {trait(1, QStringLiteral("Пиратство")), trait(2, QStringLiteral("Большой"))};
+        pirate.traits = {trait(1, QStringLiteral("Пиратство")), trait(2, QStringLiteral("Большой")),
+                         trait(4, QStringLiteral("Топотун")), trait(5, QStringLiteral("Спячка"))};
         EvolutionGame::Animal victim;
         victim.id = 2;
-        victim.traits = {trait(3, QStringLiteral("Большой"))};
+        victim.traits = {trait(3, QStringLiteral("Большой")), trait(6, QStringLiteral("Паразит"))};
         victim.food = victim.lightFood = 1;
         game.players_[0].animals = {pirate};
         game.players_[1].animals = {victim};
+        game.feedAnimal(999);
+        require(game.canActivateTrait(game.players_[0].animals[0], game.players_[0].animals[0].traits[0], 0),
+                "an unsuccessful feeding must not block traits");
+        require(game.activateTrait(1, 4), "grazing must be usable before taking food");
         game.feedAnimal(1);
-        require(game.stealFood(1, 2, true), "piracy must be usable after feeding in the same turn");
+        require(!game.canActivateTrait(game.players_[0].animals[0], game.players_[0].animals[0].traits[0], 0) &&
+                !game.canActivateTrait(game.players_[0].animals[0], game.players_[0].animals[0].traits[3], 0),
+                "manual traits must be unavailable to a human after taking food");
+        require(!game.stealFood(1, 2, true) && !game.activateTrait(1, 5),
+                "direct manual trait actions must be rejected after taking food");
+        QByteArray snapshot;
+        QDataStream out(&snapshot, QIODevice::WriteOnly);
+        out.setVersion(QDataStream::Qt_5_6);
+        game.writeState(out);
+        EvolutionGame restored(nullptr, false);
+        QDataStream in(&snapshot, QIODevice::ReadOnly);
+        in.setVersion(QDataStream::Qt_5_6);
+        require(restored.readState(in) && !restored.stealFood(1, 2, true),
+                "saved games must retain the manual trait restriction");
+        snapshot[7] = char(1);
+        snapshot.chop(1);
+        EvolutionGame legacy(nullptr, false);
+        QDataStream legacyIn(&snapshot, QIODevice::ReadOnly);
+        legacyIn.setVersion(QDataStream::Qt_5_6);
+        require(legacy.readState(legacyIn) && !legacy.stealFood(1, 2, true),
+                "legacy saves must load conservatively after a completed human feeding action");
         const int remaining = game.food_supply_;
         game.feedAnimal(1);
         require(game.food_supply_ == remaining, "a second primary feeding action must be rejected");
         game.passFeeding();
         require(game.phase_ == QStringLiteral("transfer") && game.active_player_ == 1,
                 "ending a feeding action must advance to the next player");
+        game.acknowledgeTransfer();
+        game.feedAnimal(2);
+        game.passFeeding();
+        game.acknowledgeTransfer();
+        require(game.active_player_ == 0 && game.stealFood(1, 2, true),
+                "manual traits must become available again on the next turn");
+    }
+    {
+        EvolutionGame game(nullptr, false);
+        setup(game);
+        game.round_ = 1;
+        game.players_[0].bot = true;
+        game.bot_acting_ = true;
+        EvolutionGame::Animal pirate, victim;
+        pirate.id = 1;
+        pirate.traits = {trait(1, QStringLiteral("Пиратство")), trait(2, QStringLiteral("Большой"))};
+        victim.id = 2;
+        victim.food = victim.lightFood = 1;
+        victim.traits = {trait(3, QStringLiteral("Большой"))};
+        game.players_[0].animals = {pirate};
+        game.players_[1].animals = {victim};
+        game.feedAnimal(1);
+        require(game.canActivateTrait(game.players_[0].animals[0], game.players_[0].animals[0].traits[0], 0) &&
+                game.stealFood(1, 2, true), "bots must retain their existing ability to use piracy after feeding");
     }
     {
         EvolutionGame game(nullptr, false);
@@ -829,6 +947,7 @@ int main(int argc, char** argv)
         EvolutionGame game(nullptr, false);
         setup(game);
         game.players_[0].bot = true;
+        game.heuristic_bots_ = true;
         EvolutionGame::Animal predator, prey;
         predator.id = 1;
         predator.traits = {trait(1, QStringLiteral("Хищник"))};
